@@ -29,6 +29,7 @@ import ai_images as ai
 import shop as shoplib
 import shorts_maker as sm
 import story as storylib
+import town as townlib
 from ui import PAGE
 
 PORT = int(os.environ.get("SHORTS_PORT", "8765"))
@@ -47,7 +48,7 @@ VOICES = [
     ("en-GB-SoniaNeural", "Sonia (UK, female)"),
 ]
 
-BUSY = "Something is already running. Please wait for it to finish."
+BUSY = "Something is already running (maybe an agent in Agent Town). Please wait for it to finish, or pause autopilot in the Town."
 
 
 # --------------------------------------------------------------------------- background jobs
@@ -234,6 +235,152 @@ def shop_products():
     return items
 
 
+# --------------------------------------------------------------------------- agent town
+
+TOWN = townlib.Town(sm.SETTINGS_DIR)
+TOWN_PAUSE = {"until": 0}   # after a problem the town waits a little, so it doesn't retry in a tight loop
+
+
+def claim_slot(kind, message):
+    """Take the one-job-at-a-time slot for the town, if it's free. Returns the job id or None."""
+    with LOCK:
+        if any(j["state"] == "running" for j in JOBS.values()):
+            return None
+        job_id = uuid.uuid4().hex[:8]
+        JOBS[job_id] = {"state": "running", "kind": kind, "pct": 1, "message": message}
+        return job_id
+
+
+def town_scout_whatif():
+    s = TOWN.data["settings"]["whatif"]
+    room = s["per_day"] - TOWN.made_today("whatif")
+    TOWN.set_live(district="whatif", role="scout", message="Scouting for fresh What if ideas...", pct=5)
+    used = TOWN.used_ideas()
+    prompt = townlib.IDEA_PROMPT.format(niche=s["niche"], count=max(3, room),
+                                        avoid="\n".join(f"- {u}" for u in used[-40:]) or "- (none yet)")
+    ideas = []
+    for _ in range(3):
+        try:
+            ideas = townlib.clean_ideas(sm._first_json(sm.ask_ollama(prompt, sm.load_settings())), used)
+        except ValueError:
+            ideas = []
+        if ideas:
+            break
+    if not ideas:
+        raise sm.PipelineError("The scout couldn't come up with ideas this time.")
+    ideas = ideas[:max(1, room)]
+    TOWN.remember_ideas(ideas)
+    for idea in ideas:
+        TOWN.add_order("whatif", idea=idea, label=idea, by="auto")
+    TOWN.log("whatif", "scout", f"Found {len(ideas)} new idea(s): " + " / ".join(ideas))
+
+
+def town_scout_shop():
+    products = shoplib.load_products(sm.SETTINGS_DIR)
+    if not products:
+        last = TOWN.data["log"][-1]["text"] if TOWN.data["log"] else ""
+        note = "No products yet. Add one on the TikTok Shop tab and the crew will start."
+        if last != note:
+            TOWN.log("shop", "scout", note)
+        return False
+    product, fmt = TOWN.next_shop_pick(products, list(shoplib.SHOP_FORMATS))
+    label = f"{product['name']} ({shoplib.SHOP_FORMATS[fmt]['name']})"
+    TOWN.add_order("shop", product_id=product["id"], format=fmt, label=label, by="auto")
+    TOWN.log("shop", "scout", f"Picked the next video: {label}")
+    return True
+
+
+def town_run_order(order, job):
+    district = order["district"]
+    seconds = TOWN.data["settings"][district]["seconds"]
+
+    def progress(pct, msg):
+        if pct is not None:
+            job["pct"] = pct
+        job["message"] = msg
+        TOWN.set_live(role=townlib.role_for(msg), message=msg, pct=job["pct"])
+
+    if district == "whatif":
+        idea, label = order["idea"], order["idea"]
+        story = storylib.normalize({"format": "whatif", "tone": "dramatic", "ending": "follow"})
+    else:
+        product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == order.get("product_id")), None)
+        if not product:
+            TOWN.log(district, "scout", f"Skipped {order.get('label')}: that product was deleted.")
+            return
+        idea, label = product["name"], order.get("label") or product["name"]
+        story = storylib.normalize({"shop": {"format": order.get("format"), "cta": order.get("cta") or "cart",
+                                             "product": product}})
+    TOWN.set_live(district=district, role="writer", message=f"Starting: {label}", pct=2, order=label)
+    TOWN.log(district, "writer", f"Started: {label}")
+    result = sm.make_video(idea, "", "ollama", progress, fake_audio=FAKE_AUDIO, seconds=seconds, story=story)
+    TOWN.set_live(role="publisher", message="Caption ready. Queued for posting.", pct=100)
+    TOWN.record_video(district, result, label)
+    TOWN.log(district, "publisher", f"Finished \"{result['title']}\". Caption and hashtags are ready.", video=result["name"])
+    time.sleep(2.5)   # let the publisher have their moment on the map
+
+
+def town_tick():
+    """One step of the town: run the next order, or let a scout on autopilot find more work."""
+    if time.time() < TOWN_PAUSE["until"]:
+        return
+    order = TOWN.next_order()
+    if not order:
+        for district in townlib.DISTRICTS:
+            s = TOWN.data["settings"][district]
+            if s["autopilot"] and TOWN.room_today(district) and not TOWN.waiting(district):
+                job_id = claim_slot("town", "Scouting...")
+                if not job_id:
+                    return
+                try:
+                    if district == "whatif":
+                        town_scout_whatif()
+                    else:
+                        town_scout_shop()
+                    JOBS[job_id].update(state="done", pct=100, message="Scouted.")
+                except Exception as err:   # keep the town alive whatever happens
+                    JOBS[job_id].update(state="error", message=str(err))
+                    TOWN.log(district, "scout", f"Problem: {err} Trying again in 2 minutes.")
+                    TOWN_PAUSE["until"] = time.time() + 120
+                finally:
+                    TOWN.set_live(district=None, role=None, message="", pct=0, order=None)
+                return
+        return
+    job_id = claim_slot("town", "An agent is working...")
+    if not job_id:
+        with TOWN.lock:   # someone is using the page: put the order back and try again later
+            TOWN.data["queue"].insert(0, order)
+            TOWN.save()
+        return
+    try:
+        town_run_order(order, JOBS[job_id])
+        JOBS[job_id].update(state="done", pct=100, message="Done!")
+    except Exception as err:
+        if not isinstance(err, (sm.PipelineError, ai.AIError)):
+            traceback.print_exc()
+        JOBS[job_id].update(state="error", message=str(err))
+        tries = int(order.get("tries", 0)) + 1
+        again = tries < 2
+        TOWN.log(order["district"], townlib.role_for(TOWN.live.get("message")),
+                 f"Problem with {order.get('label')}: {err}" + (" Trying again in 2 minutes." if again else " Skipped it."))
+        if again:   # one more try later (finished scenes are kept, so it picks up where it stopped)
+            with TOWN.lock:
+                TOWN.data["queue"].insert(0, dict(order, tries=tries))
+                TOWN.save()
+            TOWN_PAUSE["until"] = time.time() + 120
+    finally:
+        TOWN.set_live(district=None, role=None, message="", pct=0, order=None)
+
+
+def town_loop():
+    while True:
+        time.sleep(3)
+        try:
+            town_tick()
+        except Exception:
+            traceback.print_exc()
+
+
 # --------------------------------------------------------------------------- helpers
 
 def list_videos():
@@ -377,6 +524,8 @@ class Handler(BaseHTTPRequestHandler):
                             "image_styles": [[k, v[0]] for k, v in sm.IMAGE_STYLES.items()]})
         elif url.path == "/api/story-options":
             self.send_json(story_options())
+        elif url.path == "/api/town":
+            self.send_json(TOWN.snapshot())
         elif url.path == "/api/shop/options":
             self.send_json({"formats": [{"key": k, "name": v["name"], "tagline": v["tagline"], "beats": v["beats"]}
                                         for k, v in shoplib.SHOP_FORMATS.items()],
@@ -464,6 +613,16 @@ class Handler(BaseHTTPRequestHandler):
             items = [s for s in storylib.load_series(sm.SETTINGS_DIR) if s.get("id") != sid]
             storylib.save_series(sm.SETTINGS_DIR, items)
             return self.send_json({"ok": True})
+        if route == "/api/town/settings":
+            try:
+                return self.send_json({"settings": TOWN.update_settings(str(body.get("district")), body)})
+            except ValueError as err:
+                return self.send_json({"error": str(err)}, 400)
+        if route == "/api/town/order":
+            return self.post_town_order(body)
+        if route == "/api/town/remove":
+            TOWN.remove_order(str(body.get("id", "")))
+            return self.send_json({"ok": True})
         if route == "/api/shop/save":
             return self.post_shop_save(body)
         if route == "/api/shop/delete":
@@ -506,6 +665,25 @@ class Handler(BaseHTTPRequestHandler):
         sm.save_settings(remember)
         self.start("video", run_job, idea, str(body.get("style", "")).strip(), mode, seconds, script,
                    None if image_style == "auto" else image_style, story)
+
+    def post_town_order(self, body):
+        district = body.get("district")
+        if district == "whatif":
+            idea = " ".join(str(body.get("idea", "")).split())[:200]
+            if not idea:
+                return self.send_json({"error": "Type a What if idea first."}, 400)
+            TOWN.add_order("whatif", idea=idea, label=idea, by="you")
+        elif district == "shop":
+            product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == body.get("product_id")), None)
+            if not product:
+                return self.send_json({"error": "Pick a product first (add one on the TikTok Shop tab)."}, 400)
+            fmt = body.get("format") if body.get("format") in shoplib.SHOP_FORMATS else shoplib.DEFAULT_FORMAT
+            TOWN.add_order("shop", product_id=product["id"], format=fmt, by="you",
+                           label=f"{product['name']} ({shoplib.SHOP_FORMATS[fmt]['name']})")
+        else:
+            return self.send_json({"error": "Unknown district."}, 400)
+        TOWN.log(district, "scout", "New order from you: " + TOWN.data["queue"][-1]["label"])
+        self.send_json({"ok": True})
 
     def post_shop_save(self, body):
         raw = body.get("product") if isinstance(body.get("product"), dict) else {}
@@ -603,6 +781,7 @@ def main():
     except OSError:
         raise SystemExit(f"Port {PORT} is already in use. Is Shorts Maker already open in another window?")
     url = f"http://localhost:{PORT}"
+    threading.Thread(target=town_loop, daemon=True).start()
     print(f"\nShorts Maker is running at {url}")
     print("Keep this window open while you use it. Press Ctrl+C (or close the window) to stop.\n")
     if not os.environ.get("SHORTS_NO_BROWSER"):

@@ -12,6 +12,7 @@ Free, open source (MIT) and everything runs on your own computer.
 - **Custom project editor** with per-scene rewrite (presets or your own instruction), hook suggestions, reorder and picture controls.
 - **Multi-part series**: plan 3-6 connected parts; each part recaps the last and teases the next, with a "PART n/N" badge.
 - Stock footage (Pixabay/Pexels) or AI pictures made locally with stable-diffusion.cpp.
+- **Agent Town** (the home screen): districts with their own crew of AI agents (scout, writer, director, editor, publisher). The What If Studio invents "What if...?" ideas and turns them into videos; the TikTok Shop Market makes sales videos for your saved products. Switch on autopilot per district, set a daily limit, or order a video by hand, and watch the agents work on a live map.
 - **TikTok Shop mode**: add a product (name, features, price, photos) and get 1, 3 or 6 sales videos in one click, each in a different style (3 reasons, problem then fix, viral find, old vs new, demo, gift idea). The script only uses the features you enter, product photos appear in the hook and ending, and each video comes with a caption and hashtags ready to paste.
 - 30-90 second videos, subscribe / follow / both intro buttons, resume after a failure, auto-update, dark theme.
 
@@ -34,6 +35,7 @@ It checks GitHub for updates each time it starts (source in `update_source.txt`)
 | `app.py` | Local web server and job runner |
 | `ui.py` | The whole web page (HTML/CSS/JS) |
 | `story.py` | Story formats, tones, endings, series helpers |
+| `town.py` | Agent Town: districts, crews, orders, autopilot and daily limits |
 | `shop.py` | TikTok Shop product formats, prompt, captions, saved products |
 | `shorts_maker.py` | Script writing, voice, visuals, video building |
 | `ai_images.py` | Local AI picture setup and generation |

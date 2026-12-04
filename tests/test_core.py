@@ -6,6 +6,7 @@ os.environ.setdefault("SHORTS_SETTINGS_DIR", tempfile.mkdtemp())
 
 import shop  # noqa: E402
 import story  # noqa: E402
+import town  # noqa: E402
 import shorts_maker as sm  # noqa: E402
 
 
@@ -104,6 +105,40 @@ class ShopTests(unittest.TestCase):
         self.assertEqual(shop.load_products(d)[0]["name"], "Portable Mini Blender")
         shop.delete_product(d, p["id"])
         self.assertEqual(shop.load_products(d), [])
+
+
+class TownTests(unittest.TestCase):
+    def test_role_for(self):
+        self.assertEqual(town.role_for("Writing the script..."), "writer")
+        self.assertEqual(town.role_for("Scene 2 of 5: recording the voice..."), "director")
+        self.assertEqual(town.role_for("Scene 2 of 5: adding captions and assembling..."), "editor")
+        self.assertEqual(town.role_for("Scouting for fresh What if ideas..."), "scout")
+
+    def test_clean_ideas(self):
+        ideas = town.clean_ideas({"ideas": ["What if the Moon vanished", "the oceans froze?", "What if the Moon vanished?",
+                                            {"idea": "What if trees could walk?"}, "hi"]}, avoid=["What if trees could walk?"])
+        self.assertEqual(ideas, ["What if the Moon vanished?", "What if the oceans froze?"])
+
+    def test_orders_settings_and_limits(self):
+        t = town.Town(tempfile.mkdtemp())
+        t.add_order("whatif", idea="a", by="auto")
+        t.add_order("shop", product_id="x", by="you")
+        self.assertEqual(t.next_order()["district"], "shop")   # your orders go first
+        self.assertEqual(t.update_settings("whatif", {"per_day": 99, "autopilot": 1})["per_day"], town.MAX_PER_DAY)
+        t.update_settings("whatif", {"per_day": 1})
+        self.assertTrue(t.room_today("whatif"))
+        t.record_video("whatif", {"name": "v.mp4", "title": "T"}, "a")
+        self.assertFalse(t.room_today("whatif"))
+        again = town.Town(os.path.dirname(t.path))   # saved to disk
+        self.assertTrue(again.data["settings"]["whatif"]["autopilot"])
+        self.assertEqual(len(again.snapshot()["districts"]), 2)
+        with self.assertRaises(ValueError):
+            t.add_order("nope")
+
+    def test_shop_round_robin(self):
+        t = town.Town(tempfile.mkdtemp())
+        picks = [t.next_shop_pick([{"id": "a"}, {"id": "b"}], ["f1", "f2"]) for _ in range(4)]
+        self.assertEqual(len({(p["id"], f) for p, f in picks}), 4)
 
 
 if __name__ == "__main__":
