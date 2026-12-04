@@ -262,5 +262,47 @@ class LibraryTests(unittest.TestCase):
         finally:
             sm.OUTPUT_DIR, app.TOWN = old_out, old_town
 
+
+class VoiceTests(unittest.TestCase):
+    def test_offline_voice_steps_in_when_online_fails(self):
+        calls = []
+
+        async def broken(*a, **k):
+            raise ConnectionError("Cannot connect to host speech.platform.bing.com")
+        old = (sm.synth, sm.offline_voice, sm.time.sleep)
+        sm.synth = broken
+        sm.offline_voice = lambda text, path, rate="+0%": calls.append(text)
+        sm.time.sleep = lambda s: None
+        sm._ONLINE_DOWN.update(until=0, upgraded=True)
+        try:
+            warnings = []
+            path = os.path.join(tempfile.mkdtemp(), "v.mp3")
+            self.assertEqual(sm.make_voice("Hello there", "en-US-GuyNeural", path, warnings=warnings), [])
+            self.assertEqual(calls, ["Hello there"])
+            self.assertTrue(any("built-in voice" in w for w in warnings))
+            self.assertGreater(sm._ONLINE_DOWN["until"], time.time())   # later scenes skip straight to offline
+            sm.make_voice("Second", "en-US-GuyNeural", path, warnings=warnings)
+            self.assertEqual(len(warnings), 1)
+        finally:
+            sm.synth, sm.offline_voice, sm.time.sleep = old
+            sm._ONLINE_DOWN.update(until=0, upgraded=False)
+
+    def test_clear_error_when_no_voice_at_all(self):
+        async def broken(*a, **k):
+            raise ConnectionError("offline")
+
+        def no_offline(*a, **k):
+            raise sm.PipelineError("no offline voice")
+        old = (sm.synth, sm.offline_voice, sm.time.sleep)
+        sm.synth, sm.offline_voice, sm.time.sleep = broken, no_offline, (lambda s: None)
+        sm._ONLINE_DOWN.update(until=0, upgraded=True)
+        try:
+            with self.assertRaises(sm.PipelineError) as ctx:
+                sm.make_voice("Hi", "en-US-GuyNeural", os.path.join(tempfile.mkdtemp(), "v.mp3"))
+            self.assertIn("ConnectionError: offline", str(ctx.exception))
+        finally:
+            sm.synth, sm.offline_voice, sm.time.sleep = old
+            sm._ONLINE_DOWN.update(until=0, upgraded=False)
+
 if __name__ == "__main__":
     unittest.main()

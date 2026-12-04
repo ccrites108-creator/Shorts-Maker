@@ -985,20 +985,112 @@ async def synth(text, voice, path, rate="+0%"):
     return marks
 
 
-def make_voice(text, voice, path, fake=False, rate="+0%"):
-    """Returns (word start times if known else [])."""
+_ONLINE_DOWN = {"until": 0.0, "upgraded": False, "why": ""}
+
+
+def _upgrade_edge_tts():
+    """Microsoft changes its sign-in token now and then, and old copies of edge-tts get refused (403).
+    Updating the add-on fixes that. Done at most once per run."""
+    if _ONLINE_DOWN["upgraded"]:
+        return False
+    _ONLINE_DOWN["upgraded"] = True
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "edge-tts"],
+                           capture_output=True, timeout=180)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode != 0:
+        return False
+    import importlib
+    for mod in [m for m in list(sys.modules) if m == "edge_tts" or m.startswith("edge_tts.")]:
+        del sys.modules[mod]
+    importlib.invalidate_caches()
+    return True
+
+
+def offline_voice(text, path, rate="+0%"):
+    """The voice built into the computer (Windows, Mac or Linux espeak). Works with no internet."""
+    wav = path + ".offline.wav"
+    try:
+        pct = int(re.sub(r"[^0-9-]", "", rate) or 0)
+    except ValueError:
+        pct = 0
+    try:
+        if sys.platform == "win32":
+            script = ("Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                      f"$s.Rate = {max(-10, min(10, round(pct / 10)))}; "
+                      "$s.SetOutputToWaveFile($env:SM_WAV); $s.Speak($env:SM_TEXT); $s.Dispose()")
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                               env=dict(os.environ, SM_WAV=wav, SM_TEXT=text), capture_output=True, timeout=120)
+        elif sys.platform == "darwin":
+            r = subprocess.run(["say", "-r", str(int(185 * (1 + pct / 100))), "-o", wav, "--data-format=LEI16@22050",
+                                text], capture_output=True, timeout=120)
+        else:
+            tool = shutil.which("espeak-ng") or shutil.which("espeak")
+            if not tool:
+                raise PipelineError("No offline voice on this computer (install espeak-ng).")
+            r = subprocess.run([tool, "-s", str(int(165 * (1 + pct / 100))), "-w", wav, text],
+                               capture_output=True, timeout=120)
+        if r.returncode != 0 or not os.path.isfile(wav) or os.path.getsize(wav) < 1000:
+            raise PipelineError("The computer's own voice didn't work: "
+                                + (r.stderr or b"").decode(errors="replace").strip()[-300:])
+        run_ffmpeg([FFMPEG, "-y", "-i", wav, "-ar", "24000", "-ac", "1", "-q:a", "4", path], "offline voice")
+    except (OSError, subprocess.SubprocessError) as err:
+        raise PipelineError(f"The computer's own voice didn't work ({err}).")
+    finally:
+        if os.path.exists(wav):
+            os.remove(wav)
+
+
+def online_voice(text, voice, path, rate="+0%"):
+    """Microsoft's free neural voices, with retries. Raises the last error if it still fails."""
+    last = None
+    for attempt in range(3):
+        try:
+            marks = asyncio.run(synth(text, voice, path, rate))
+            if os.path.isfile(path) and os.path.getsize(path) > 0:
+                return marks
+            last = RuntimeError("no audio came back")
+        except ImportError:
+            raise
+        except Exception as err:
+            last = err
+        if "403" in str(last) and _upgrade_edge_tts():
+            continue   # an old add-on was refused: try again with the updated one
+        time.sleep(1.5 * (attempt + 1))
+    raise last
+
+
+def make_voice(text, voice, path, fake=False, rate="+0%", warnings=None):
+    """Returns (word start times if known else []). Uses Microsoft's free online voices, and the computer's own
+    voice if those can't be reached, so a video never fails because of the voice."""
     if fake:  # testing only: a beep as long as the sentence would take to say
         secs = max(1.5, len(text.split()) * 0.35)
         run_ffmpeg([FFMPEG, "-y", "-f", "lavfi", "-i", f"sine=frequency=330:duration={secs:.2f}",
                     "-q:a", "6", path], "test audio")
         return []
+    online_err = None
+    if time.time() >= _ONLINE_DOWN["until"]:
+        try:
+            return online_voice(text, voice, path, rate)
+        except ImportError:
+            online_err = "the voice add-on isn't installed (run: pip install -r requirements.txt)"
+        except Exception as err:
+            online_err = f"{type(err).__name__}: {err}".strip(": ")
+            _ONLINE_DOWN.update(until=time.time() + 300, why=online_err)   # don't wait on it again for every scene
+    else:
+        online_err = _ONLINE_DOWN["why"]
     try:
-        return asyncio.run(synth(text, voice, path, rate))
-    except ImportError:
-        raise PipelineError("The voice add-on isn't installed. Run: pip install -r requirements.txt")
-    except Exception as err:
-        raise PipelineError("Couldn't create the voiceover. The free voices need an internet connection "
-                            f"(they come from Microsoft's online service). Details: {err}")
+        offline_voice(text, path, rate)
+    except PipelineError as err:
+        raise PipelineError("Couldn't create the voiceover. Microsoft's free voice service didn't answer"
+                            f"{' (' + online_err + ')' if online_err else ''}, and {err}")
+    if warnings is not None:
+        note = ("The online voice couldn't be reached, so your computer's built-in voice read some scenes. "
+                + (f"Reason: {online_err}" if online_err else ""))
+        if note not in warnings:
+            warnings.append(note.strip())
+    return []
 
 
 def audio_seconds(path):
@@ -1359,7 +1451,7 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
             if marks is None:
                 say(base, f"Scene {i + 1} of {len(scenes)}: recording the voice...")
                 marks = make_voice(scene["narration"], settings["voice"], audio, fake=fake_audio,
-                                   rate=storylib.speech_rate(story))
+                                   rate=storylib.speech_rate(story), warnings=warnings)
                 _write_json(marks_file, marks)
             duration = audio_seconds(audio) + 0.25
 
