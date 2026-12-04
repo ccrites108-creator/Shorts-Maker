@@ -192,8 +192,16 @@ background:linear-gradient(90deg,rgba(34,228,255,.08),rgba(168,85,247,.08),rgba(
 @keyframes ping{70%{box-shadow:0 0 0 12px rgba(61,245,167,0)}100%{box-shadow:0 0 0 0 rgba(61,245,167,0)}}
 .townbar .txt{flex:1;min-width:0;font-size:14px}.townbar .txt b{font-weight:600}
 .townbar .bar{width:160px;flex:none}
-.city{display:grid;grid-template-columns:1fr 1fr;gap:18px}
-@media(max-width:1000px){.city{grid-template-columns:1fr}}
+body.townwide main,body.townwide .top .in{max-width:min(1800px,100%)}
+.city{display:flex;gap:18px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity;padding-bottom:12px;
+scrollbar-width:thin;scrollbar-color:var(--accent2) rgba(120,150,255,.12);-webkit-overflow-scrolling:touch}
+.city::-webkit-scrollbar{height:10px}.city::-webkit-scrollbar-track{background:rgba(120,150,255,.10);border-radius:10px}
+.city::-webkit-scrollbar-thumb{background:linear-gradient(90deg,var(--accent2),var(--pink));border-radius:10px}
+.city>.district{flex:0 0 max(740px,calc(50% - 9px));scroll-snap-align:start}
+@media(max-width:900px){.city>.district{flex-basis:700px}}
+.cityhint{display:none;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px;font-size:12px;color:var(--muted)}
+.cityhint.on{display:flex}
+.cityhint .row{gap:6px}
 .district{--c:var(--accent2);position:relative;border-radius:22px;border:1px solid var(--line);background:var(--card);backdrop-filter:blur(16px);overflow:hidden}
 .district.shop{--c:var(--pink)}
 .district::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
@@ -315,6 +323,8 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
   <h1>Agent Town</h1>
   <p class="sub">Each district has its own crew of AI agents. Switch on autopilot and they find ideas, write, voice, edit and caption videos on their own, a few a day.</p>
   <div class="townbar" id="townbar"><span class="pulse"></span><div class="txt" id="townTxt">The town is quiet.</div><div class="bar"><i id="townFill"></i></div></div>
+  <div class="cityhint" id="cityHint"><span>Scroll sideways to see the whole town</span>
+    <span class="row"><button class="mini" type="button" id="cityL" aria-label="Scroll town left">◀</button><button class="mini" type="button" id="cityR" aria-label="Scroll town right">▶</button></span></div>
   <div class="city" id="city"></div>
   <div class="card" style="margin-top:18px">
     <h2>Town activity</h2>
@@ -677,8 +687,9 @@ function openTab(name) {
   $('side').hidden = name === 'settings' || name === 'town';
   document.querySelector('.grid').classList.toggle('solo', name === 'settings');
   document.querySelector('.grid').classList.toggle('wide', name === 'town');
+  document.body.classList.toggle('townwide', name === 'town');
   clearInterval(townTimer); townTimer = null;
-  if (name === 'town') { loadTown(); townTimer = setInterval(loadTown, 2000); }
+  if (name === 'town') { loadTown(); townTimer = setInterval(loadTown, 2000); setTimeout(cityHint, 100); }
   if (name === 'library') { loadVideos(); townTimer = setInterval(() => loadVideos(true), 5000); }
   if (name === 'series') loadSeries();
   if (name === 'shop') loadShop();
@@ -1267,6 +1278,16 @@ function routePath() {
   for (let i = 1; i < pts.length; i++) { const [a, b] = pts[i - 1], [c, e] = pts[i]; d += ` C${(a + c) / 2} ${b},${(a + c) / 2} ${e},${c} ${e}`; }
   return d;
 }
+function cityHint() {
+  const c = $('city');
+  $('cityHint').classList.toggle('on', c.scrollWidth > c.clientWidth + 4);
+  $('cityL').disabled = c.scrollLeft < 4;
+  $('cityR').disabled = c.scrollLeft + c.clientWidth > c.scrollWidth - 4;
+}
+$('city').addEventListener('scroll', cityHint, {passive: true});
+window.addEventListener('resize', cityHint);
+$('cityL').onclick = () => $('city').scrollBy({left: -$('city').clientWidth * 0.8, behavior: 'smooth'});
+$('cityR').onclick = () => $('city').scrollBy({left: $('city').clientWidth * 0.8, behavior: 'smooth'});
 function buildDistrict(d) {
   const box = el('div', {class: 'district ' + d.key, id: 'd-' + d.key});
   const auto = el('input', {type: 'checkbox', 'aria-label': 'Autopilot for ' + d.name});
@@ -1407,7 +1428,7 @@ async function loadTown() {
   if (!t.districts) return;
   townState = t;
   const city = $('city');
-  if (!townBuilt) { city.innerHTML = ''; t.districts.forEach(d => city.append(buildDistrict(d))); townBuilt = true; }
+  if (!townBuilt) { city.innerHTML = ''; t.districts.forEach(d => city.append(buildDistrict(d))); townBuilt = true; setTimeout(cityHint, 50); }
   if (!townProducts.length || Math.random() < 0.1) townProducts = ((await api('/api/shop/products')).items) || [];
   if (!townFormats.length) townFormats = ((await api('/api/shop/options')).formats) || [];
   t.districts.forEach(d => {
