@@ -66,6 +66,22 @@ MODELS = [
 ]
 
 
+# Smooth AI video clips (Wan 2.1, 1.3B: the small text-to-video model that fits 8 GB graphics cards)
+VIDEO_MODELS = [
+    {"file": "wan_t2v_1.3b.safetensors", "label": "the video model", "band": (2, 40),
+     "sources": [("Comfy-Org/Wan_2.1_ComfyUI_repackaged", "split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors")]},
+    {"file": "wan_2.1_vae.safetensors", "label": "the video decoder", "band": (40, 46),
+     "sources": [("Comfy-Org/Wan_2.1_ComfyUI_repackaged", "split_files/vae/wan_2.1_vae.safetensors")]},
+    {"file": "umt5_xxl.gguf", "repo": "city96/umt5-xxl-encoder-gguf", "ext": ".gguf",
+     "prefer": ["Q4_K_M", "Q5_K_M", "Q4_K_S", "Q6_K", "Q8_0"], "label": "the video text model", "band": (46, 100)},
+]
+VIDEO_SIZE = (480, 832)        # 9:16-ish, multiples of 16; scaled up to 1080x1920 later
+VIDEO_FRAMES = 33              # about 2 seconds at 16 fps; slowed down and smoothed afterwards
+VIDEO_TIMEOUT = 30 * 60
+VIDEO_NEGATIVE = ("blurry, low quality, distorted, deformed, ugly, text, watermark, logo, subtitles, static, "
+                  "still frame, jpeg artifacts, extra limbs, bad anatomy")
+
+
 class AIError(Exception):
     """A problem we can explain to the user in plain words."""
 
@@ -109,6 +125,10 @@ def model_path(name):
 
 def ai_ready():
     return bool(find_sd_cli()) and all(os.path.exists(model_path(m["file"])) for m in MODELS)
+
+
+def video_ready():
+    return bool(find_sd_cli()) and all(os.path.exists(model_path(m["file"])) for m in VIDEO_MODELS)
 
 
 # --------------------------------------------------------------------------- downloading
@@ -264,7 +284,57 @@ def setup_ai(progress):
         if sys.platform != "win32":
             os.chmod(exe, 0o755)
 
-    for spec in MODELS:
+    _download_models(MODELS, progress)
+    progress(100, "AI images are ready!")
+
+
+def _get_program(progress):
+    os.makedirs(SD_DIR, exist_ok=True)
+    if find_sd_cli():
+        return
+    progress(1, "Finding the image program...")
+    url = _find_program_url()
+    zip_path = os.path.join(AI_DIR, "program.zip")
+    _download(url, zip_path, lambda d, t: progress(1, f"Downloading the image program... {_size(d)}"))
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            z.extractall(SD_DIR)
+    except zipfile.BadZipFile:
+        os.remove(zip_path)
+        raise AIError("The program download was damaged. Please click the button to try again.")
+    os.remove(zip_path)
+    exe = find_sd_cli()
+    if not exe:
+        raise AIError("The download didn't contain the image program. Please tell Claude about this.")
+    if sys.platform != "win32":
+        os.chmod(exe, 0o755)
+
+
+def _supports_video(exe):
+    try:
+        r = subprocess.run([exe, "--help"], capture_output=True, text=True, errors="replace", timeout=60,
+                           cwd=os.path.dirname(exe))
+        return "vid_gen" in (r.stdout + r.stderr)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def setup_video(progress):
+    """One-time download of the AI video models (about 7 GB). progress(percent, message)."""
+    check_supported()
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    exe = find_sd_cli()
+    if exe and not _supports_video(exe):   # an older copy of the program: get the newest, which makes videos
+        progress(1, "Updating the image program so it can make videos...")
+        shutil.rmtree(os.path.dirname(exe) if os.path.dirname(exe) != SD_DIR else SD_DIR, ignore_errors=True)
+        shutil.rmtree(SD_DIR, ignore_errors=True)
+    _get_program(progress)
+    _download_models(VIDEO_MODELS, progress)
+    progress(100, "AI video is ready!")
+
+
+def _download_models(models, progress):
+    for spec in models:
         dest = model_path(spec["file"])
         lo, hi = spec["band"]
         if os.path.exists(dest):
@@ -294,7 +364,7 @@ def setup_ai(progress):
         else:
             name = _pick_model_file(spec)
             _download(f"{HF}/{spec['repo']}/resolve/main/{name}", dest, on_progress)
-    progress(100, "AI images are ready!")
+
 
 
 # --------------------------------------------------------------------------- making pictures
@@ -372,6 +442,48 @@ def _repair_truncated_model(log):
     except OSError:
         pass
     return False
+
+
+def generate_clip(prompt, out_dir, progress=None, memory="auto", seed=None):
+    """Make a short AI video clip (about 2 s, 16 fps) on this computer. Returns the path of what the program
+    wrote: a video file, or the first of a numbered set of frames. Raises AIError when it doesn't work."""
+    check_supported()
+    if not video_ready():
+        raise AIError("AI video isn't set up yet (Settings > AI scenes).")
+    shutil.rmtree(out_dir, ignore_errors=True)   # a clean folder, so only what this run writes is picked up
+    os.makedirs(out_dir, exist_ok=True)
+    before = set()
+    exe = find_sd_cli()
+    w, h = VIDEO_SIZE
+    seed = random.randint(1, 2 ** 31 - 1) if seed is None else seed
+    cmd = [exe, "-M", "vid_gen", "--diffusion-model", model_path(VIDEO_MODELS[0]["file"]),
+           "--vae", model_path(VIDEO_MODELS[1]["file"]), "--t5xxl", model_path(VIDEO_MODELS[2]["file"]),
+           "-p", prompt, "-n", VIDEO_NEGATIVE, "--cfg-scale", "6.0", "--sampling-method", "euler",
+           "--steps", "20", "-W", str(w), "-H", str(h), "--video-frames", str(VIDEO_FRAMES), "--flow-shift", "3.0",
+           "--diffusion-fa", "-s", str(seed), "-o", os.path.join(out_dir, "clip.avi")]
+    low = memory in ("low", "cpu") or low_memory_remembered()
+    light = ["--offload-to-cpu", "--vae-tiling", "--clip-on-cpu"]
+    old_timeout = globals().get("GENERATE_TIMEOUT")
+    globals()["GENERATE_TIMEOUT"] = VIDEO_TIMEOUT
+    try:
+        code, log = _run(cmd + (light if low else ["--offload-to-cpu"]), os.path.dirname(exe), progress)
+        if code != 0 and not low:   # usually out of graphics memory: once more, lighter
+            code, log = _run(cmd + light, os.path.dirname(exe), progress)
+    finally:
+        globals()["GENERATE_TIMEOUT"] = old_timeout
+    made = sorted(f for f in set(os.listdir(out_dir)) - before
+                  if f.lower().endswith((".avi", ".mp4", ".webm", ".gif", ".png")) and os.path.getsize(os.path.join(out_dir, f)) > 0)
+    if code != 0 or not made:
+        try:
+            with open(os.path.join(AI_DIR, "last_video_error.log"), "w", encoding="utf-8") as f:
+                f.write(f"exit code: {code}\ncommand: {' '.join(cmd)}\n\n{log}")
+        except OSError:
+            pass
+        lines = [l.strip() for l in log.strip().splitlines() if l.strip()]
+        raise AIError(f"The AI video clip didn't work (code {code}). " + " | ".join(lines[-4:])[:400]
+                      + "  (Full report saved as ai\\last_video_error.log)")
+    vids = [f for f in made if not f.lower().endswith(".png")]
+    return os.path.join(out_dir, vids[0] if vids else made[0])
 
 
 def low_memory_remembered():

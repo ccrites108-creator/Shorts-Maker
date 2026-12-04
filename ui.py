@@ -383,11 +383,12 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <div class="field">
       <span class="lab">Intro button</span>
       <div class="seg" data-for="intro">
+        <button type="button" data-v="none">None<small>No button</small></button>
         <button type="button" data-v="subscribe">Subscribe<small>YouTube style</small></button>
         <button type="button" data-v="follow">Follow<small>TikTok style</small></button>
         <button type="button" data-v="both">Both<small>One after the other</small></button>
       </div>
-      <select id="intro" hidden><option value="subscribe">Subscribe</option><option value="follow">Follow</option><option value="both">Both</option></select>
+      <select id="intro" hidden><option value="none">None</option><option value="subscribe">Subscribe</option><option value="follow">Follow</option><option value="both">Both</option></select>
     </div>
     <div class="field">
       <span class="lab">Pictures</span>
@@ -532,15 +533,6 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       </div>
       <select id="squality" hidden><option value="fast">Fast</option><option value="standard">Standard</option><option value="high">High</option></select>
     </div>
-    <div class="field">
-      <label for="aimem">Graphics memory (AI pictures)</label>
-      <select id="aimem">
-        <option value="auto">Automatic: normal, and switches to low memory by itself if a picture crashes</option>
-        <option value="low">Low memory: smaller pictures, fits 4 to 8 GB graphics cards</option>
-        <option value="cpu">Processor only: no graphics card, slowest</option>
-      </select>
-      <div class="hint" id="aimemHint">If the picture program stops with an error, pick Low memory. If a picture still fails, the video uses a free photo instead, so it always finishes.</div>
-    </div>
     <div id="saiSetup" class="notice" hidden>
       AI pictures need a one-time download (about 7 GB) of open-source software and models.
       Keep this window open while it downloads. If it stops, click the button again and it continues.
@@ -597,6 +589,24 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
         <button class="ghost" id="vplay" type="button">▶ Play sample</button></div>
       <div class="hint" id="vhint">Andrew, Ava and Brian sound the most calm and natural. "Calm" speed reads a little slower.</div>
       <audio id="vaudio" hidden></audio>
+    </div>
+    <div class="field">
+      <label for="aimem">Graphics memory (AI pictures)</label>
+      <select id="aimem">
+        <option value="auto">Automatic: normal, and switches to low memory by itself if a picture crashes</option>
+        <option value="low">Low memory: smaller pictures, fits 4 to 8 GB graphics cards</option>
+        <option value="cpu">Processor only: no graphics card, slowest</option>
+      </select>
+      <div class="hint" id="aimemHint">If the picture program stops with an error, pick Low memory. If a picture still fails, the video uses a free photo instead, so it always finishes.</div>
+    </div>
+    <div class="field">
+      <label for="aimotion">AI scenes</label>
+      <select id="aimotion">
+        <option value="still">Still AI pictures with a slow camera move (fast)</option>
+        <option value="video">Smooth AI video clips that move (a few minutes per scene)</option>
+      </select>
+      <div class="hint" id="aimotionHint">Video clips are made on your own graphics card for free with the open-source Wan 2.1 model. It needs a one-time download of about 7 GB. If a clip fails, that scene uses an AI picture instead, so the video always finishes.</div>
+      <div class="row" id="vidSetupRow" hidden style="margin-top:8px"><button class="ghost" id="vidSetupBtn" type="button">Set up AI video (about 7 GB)</button><span class="hint" id="vidSetupMsg" style="margin:0"></span></div>
     </div>
     <div class="field">
       <label for="model">Script model (Ollama)</label>
@@ -770,8 +780,11 @@ async function loadSettings() {
   $('mode').value = (!s.has_key && !s.has_pixabay_key && s.ai_ready) ? 'ai_images' : s.visual_mode;
   $('quality').value = s.ai_image_quality;
   $('aimem').value = s.ai_memory || 'auto';
+  $('aimotion').value = s.ai_motion || 'still';
+  $('vidSetupRow').hidden = !!s.video_ready || $('aimotion').value !== 'video';
+  vidReady = !!s.video_ready;
   if (s.ai_low_remembered && (s.ai_memory || 'auto') === 'auto') $('aimemHint').textContent = 'A picture crashed earlier, so low-memory mode is already being used on this computer.';
-  $('intro').value = s.intro_button || 'subscribe';
+  $('intro').value = s.intro_button || 'none';
   $('length').value = s.video_seconds || 45;
   $('imgstyle').innerHTML = '<option value="auto">Auto</option>' + (s.image_styles || []).map(x => `<option value="${x[0]}">${x[1]}</option>`).join('');
   $('imgstyle').value = s.image_style || 'auto';
@@ -807,6 +820,22 @@ function updateMode() {
 }
 $('mode').onchange = updateMode;
 $('smode').onchange = () => { $('mode').value = $('smode').value; updateMode(); };
+let vidReady = false;
+$('aimotion').onchange = async () => {
+  await api('/api/settings', {ai_motion: $('aimotion').value});
+  $('vidSetupRow').hidden = vidReady || $('aimotion').value !== 'video';
+  $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500);
+};
+$('vidSetupBtn').onclick = async () => {
+  const r = await api('/api/setup-ai-video', {});
+  if (r.error) { setError(r.error); return; }
+  $('vidSetupBtn').disabled = true;
+  const t = setInterval(async () => {
+    const s = await api('/api/status?id=' + r.id);
+    $('vidSetupMsg').textContent = (s.pct ? s.pct + '% · ' : '') + (s.message || s.error || '');
+    if (s.state && s.state !== 'running') { clearInterval(t); $('vidSetupBtn').disabled = false; if (s.state === 'done') loadSettings(); }
+  }, 1500);
+};
 let voicePicked = false;
 const saveVoice = () => api('/api/settings', {voice: $('voice').value, voice_picked: true, voice_speed: $('vspeed').value})
   .then(() => { $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500); });

@@ -186,6 +186,20 @@ def run_setup(job_id):
     guarded(job, work)
 
 
+def run_setup_video(job_id):
+    job = JOBS[job_id]
+
+    def progress(pct, msg):
+        job["pct"] = pct
+        job["message"] = msg
+
+    def work():
+        ai.setup_video(progress)
+        sm.save_settings({"ai_motion": "video"})
+        job.update(state="done", pct=100, message="AI video is ready! New AI scenes will be smooth video clips.")
+    guarded(job, work)
+
+
 def run_job(job_id, idea, style, mode, seconds=None, script=None, image_style=None, story=None):
     job = JOBS[job_id]
 
@@ -742,10 +756,11 @@ class Handler(BaseHTTPRequestHandler):
                             "ollama_model": s["ollama_model"], "version": sm.__version__,
                             "voice": s["voice"], "voices": VOICES, "ai_ready": ai.ai_ready(),
                             "visual_mode": s["visual_mode"], "ai_image_quality": s["ai_image_quality"],
-                            "ai_memory": s.get("ai_memory", "auto"), "voice_speed": s.get("voice_speed", "calm"),
+                            "ai_memory": s.get("ai_memory", "auto"), "ai_motion": s.get("ai_motion", "still"),
+                            "video_ready": ai.video_ready(), "voice_speed": s.get("voice_speed", "calm"),
                             "voice_speeds": [[k, v[0]] for k, v in sm.VOICE_SPEEDS.items()], "ai_low_remembered": ai.low_memory_remembered(),
                             "video_seconds": sm.clamp_seconds(s["video_seconds"]),
-                            "image_style": s["image_style"], "intro_button": s["intro_button"],
+                            "image_style": s["image_style"], "intro_button": s["intro_badge"],
                             "story_format": s["story_format"], "story_tone": s["story_tone"],
                             "story_ending": s["story_ending"],
                             "image_styles": [[k, v[0]] for k, v in sm.IMAGE_STYLES.items()]})
@@ -942,6 +957,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.post_reveal(body)
         if route == "/api/delete":
             return self.post_delete(body)
+        if route == "/api/setup-ai-video":
+            return self.start("setup_video", run_setup_video, pct=0)
         if route == "/api/setup-ai":
             return self.start("setup", run_setup, pct=0)
         if route == "/api/settings":
@@ -964,8 +981,8 @@ class Handler(BaseHTTPRequestHandler):
             remember["ai_image_quality"] = body["quality"]
         seconds = sm.clamp_seconds(body.get("seconds", 45))
         remember["video_seconds"] = seconds
-        if body.get("intro") in ("subscribe", "follow", "both"):
-            remember["intro_button"] = body["intro"]
+        if body.get("intro") in ("none", "subscribe", "follow", "both"):
+            remember["intro_badge"] = body["intro"]
         image_style = body.get("image_style") if body.get("image_style") in sm.IMAGE_STYLES else "auto"
         remember["image_style"] = image_style
         if story and not story.get("part"):   # a series part follows its series, so don't overwrite the person's usual choices
@@ -1160,6 +1177,8 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("ollama_model", "voice", "ai_image_quality", "visual_mode", "image_style"):
             if str(body.get(k, "")).strip():
                 updates[k] = body[k]
+        if body.get("ai_motion") in ("still", "video"):
+            updates["ai_motion"] = body["ai_motion"]
         if body.get("voice_speed") in sm.VOICE_SPEEDS:
             updates["voice_speed"] = body["voice_speed"]
         if body.get("voice") in VOICE_KEYS and body.get("voice_picked"):

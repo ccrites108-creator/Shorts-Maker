@@ -91,9 +91,11 @@ DEFAULT_SETTINGS = {
     "story_format": "explainer",
     "story_tone": "documentary",
     "story_ending": "follow",
-    "intro_button": "subscribe",  # "subscribe", "follow" or "both"
+    "intro_button": "subscribe",  # old setting, no longer used (see intro_badge)
+    "intro_badge": "none",        # "none", "subscribe", "follow" or "both": the animated button at the start
     "ai_image_quality": "standard",  # "fast", "standard" or "high"
-    "ai_memory": "auto",              # "auto", "low" (small graphics chips) or "cpu" (processor only)
+    "ai_memory": "auto",
+    "ai_motion": "still",             # "still" (AI picture with a camera move) or "video" (smooth AI video clip)              # "auto", "low" (small graphics chips) or "cpu" (processor only)
     "video_seconds": "45",           # how long the finished video should be (30 to 90)
     "image_style": "auto",           # a key of IMAGE_STYLES, or "auto" to let the script decide
     "higgsfield_key_id": "",         # only for the paid Higgsfield creator (console.higgsfield.ai)
@@ -1273,6 +1275,48 @@ def openverse_image(queries, used, tmp, idx):
     return None
 
 
+def smooth_clip(src, out_path):
+    """Turn the short, 16 fps clip the AI makes into smooth 30 fps footage that is long enough for a scene:
+    in-between frames are filled in, it is slowed a little, and it plays forward then backward so it loops."""
+    if src.lower().endswith(".png"):   # the program wrote numbered frames instead of a video file
+        folder, first = os.path.split(src)
+        m = re.match(r"(.*?)(\d+)(\.png)$", first)
+        inp = ["-framerate", "16", "-start_number", m.group(2), "-i",
+               os.path.join(folder, m.group(1) + f"%0{len(m.group(2))}d" + m.group(3))] if m else ["-i", src]
+    else:
+        inp = ["-i", src]
+    run_ffmpeg([FFMPEG, "-y", *inp, "-filter_complex",
+                "[0:v]fps=16,setpts=1.5*PTS,minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:vsbmc=1,"
+                "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,split[a][b];"
+                "[b]reverse[r];[a][r]concat=n=2:v=1,setsar=1,format=yuv420p[v]",
+                "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                out_path], "smoothing the AI video clip")
+    return out_path
+
+
+def ai_video_visual(i, n, scene, look, tmp, say, pct, warnings, state, bible="", memory="auto"):
+    """A smooth AI video clip for one scene. ('video', path) or None (then a still picture is used instead)."""
+    if state.get("video_fails", 0) >= 2 or not ai_images.video_ready():
+        return None
+    subject = scene.get("image_prompt") or scene.get("visual_query") or scene["narration"]
+    prompt = (f"{subject}. {bible + '. ' if bible else ''}{look}. Smooth cinematic camera movement, natural motion, "
+              "vertical video, high detail. No text, no letters, no logos.")
+    label = f"Scene {i + 1} of {n}: filming the AI video clip"
+
+    def tick(seconds):
+        say(pct, f"{label}... {seconds // 60}m {seconds % 60:02d}s so far. AI video takes a few minutes per scene.")
+
+    say(pct, label + "...")
+    try:
+        raw = ai_images.generate_clip(prompt, os.path.join(tmp, f"s{i}_vid"), progress=tick, memory=memory)
+        return "video", smooth_clip(raw, os.path.join(tmp, f"s{i}_aivideo.mp4"))
+    except (ai_images.AIError, PipelineError) as err:
+        state["video_fails"] = state.get("video_fails", 0) + 1
+        more = " The rest of this video uses AI pictures." if state["video_fails"] >= 2 else ""
+        warnings.append(f"Scene {i + 1}: the AI video clip didn't work, so an AI picture was used.{more} {err}")
+        return None
+
+
 def ai_visual(i, n, scene, look, quality, tmp, say, pct, warnings, state, bible="", memory="auto"):
     """Paint an AI picture for one scene on this computer. Returns ('image', path) or None (the caller then
     uses stock footage, a free photo or an earlier picture, so a picture problem never stops the video).
@@ -1400,7 +1444,7 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
     seconds = clamp_seconds(seconds if seconds is not None else settings["video_seconds"])
     key = hashlib.sha1(json.dumps({
         "idea": idea, "style": style, "seconds": seconds, "mode": mode, "image": chosen, "demo": demo,
-        "story": story, "intro": settings.get("intro_button"), "quality": settings["ai_image_quality"], "voice": settings["voice"],
+        "story": story, "intro": settings.get("intro_badge"), "quality": settings["ai_image_quality"], "voice": settings["voice"],
         "script": script if from_project else None}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
     work = os.path.join(WORK_ROOT, key)
     os.makedirs(work, exist_ok=True)
@@ -1447,7 +1491,7 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
         make_shade(shade, (story["part"], story["parts"]) if story and story.get("part") else None)
         used, clips, warnings = {tuple(u) for u in state.get("used", [])}, [], []
         done_scenes = set(state.get("done", []))
-        which = settings.get("intro_button") if settings.get("intro_button") in ("subscribe", "follow", "both") else "subscribe"
+        which = settings.get("intro_badge") if settings.get("intro_badge") in ("subscribe", "follow", "both") else "none"
         shop = (story or {}).get("shop")
         product_photos = shoplib.photo_paths(SETTINGS_DIR, shop["product"]) if shop else []
         ugc = (story or {}).get("ugc")
@@ -1456,7 +1500,7 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
             warnings.append("UGC mode is on but there's no creator photo yet, so the hook uses normal pictures. "
                             "Add a creator photo in Agent Town or on the TikTok Shop tab.")
             ugc = None
-        kinds = ["subscribe", "follow"] if which == "both" else [which]
+        kinds = [] if which == "none" else ["subscribe", "follow"] if which == "both" else [which]
         gap, length, click_at = (2.2, 2.2, 1.1) if len(kinds) > 1 else (0, 2.8, 1.4)
         badges = []
         for n, kd in enumerate(kinds):
@@ -1464,9 +1508,11 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
             make_subscribe_cards(cards[0], cards[1], kd)
             start = SUBSCRIBE_START + n * length
             badges.append({"cards": cards, "times": (start, start + click_at, start + length)})
-        sfx_path = os.path.join(tmp, "sub.wav")
-        make_subscribe_sounds(sfx_path, 6.0, [b["times"] for b in badges])
-        subscribe_cards = {"badges": badges, "sfx": sfx_path}
+        subscribe_cards = None
+        if badges:
+            sfx_path = os.path.join(tmp, "sub.wav")
+            make_subscribe_sounds(sfx_path, 6.0, [b["times"] for b in badges])
+            subscribe_cards = {"badges": badges, "sfx": sfx_path}
         short_idea = " ".join((idea or script["title"]).replace("#shorts", "").split()[:4])
 
         for i, scene in enumerate(scenes):
@@ -1529,7 +1575,10 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                 visual = ("product", prepared)
             if not visual and (mode == "ai_images" or (mode == "mix" and i % 2 == 1)):   # in a mix, scenes 2, 4, 6... are AI pictures
                 scene_look = IMAGE_STYLES[scene["style"]][1] if scene.get("style") in IMAGE_STYLES else look
-                visual = ai_visual(i, len(scenes), scene, scene_look, settings["ai_image_quality"],
+                if settings.get("ai_motion") == "video":
+                    visual = ai_video_visual(i, len(scenes), scene, scene_look, tmp, say, base + step // 3, warnings,
+                                             ai_state, (story or {}).get("bible", ""), settings.get("ai_memory", "auto"))
+                visual = visual or ai_visual(i, len(scenes), scene, scene_look, settings["ai_image_quality"],
                                    tmp, say, base + step // 3, warnings, ai_state, (story or {}).get("bible", ""),
                                    settings.get("ai_memory", "auto"))
             if not visual and has_stock:
@@ -1572,7 +1621,7 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                     render_caption([words[j] for j in chunk], chunk.index(wi), png)
                     caps.append((png, *windows[wi]))
             scene_len = duration
-            if i == 0 and not shop and not ugc:  # a short opening line is stretched a little so every intro button gets its full moment
+            if i == 0 and badges and not shop and not ugc:  # a short opening line is stretched a little so every intro button gets its full moment
                 scene_len = max(duration, max(b["times"][2] for b in badges) + 0.2)
             build_scene(i, visual[0], visual[1], audio, shade, caps, scene_len, clip,
                         subscribe=subscribe_cards if i == 0 and not shop and not ugc else None)   # product videos open on the product
