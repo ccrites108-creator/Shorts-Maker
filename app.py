@@ -31,6 +31,7 @@ import shorts_maker as sm
 import story as storylib
 import town as townlib
 import updater
+import ugc as ugclib
 from ui import PAGE
 
 PORT = int(os.environ.get("SHORTS_PORT", "8765"))
@@ -246,7 +247,7 @@ def run_series_plan(job_id, topic, parts, fmt, tone, bible):
     guarded(job, work)
 
 
-def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style):
+def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style, ugc_engine="off"):
     """TikTok Shop: make one video per format for the same product, one after the other."""
     job = JOBS[job_id]
     total = len(formats)
@@ -261,7 +262,8 @@ def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style):
                 if pct is not None:
                     job["pct"] = int((n * 100 + pct) / total)
                 job["message"] = prefix + msg
-            story = storylib.normalize({"shop": {"format": fmt, "cta": cta, "product": product}})
+            story = storylib.normalize({"shop": {"format": fmt, "cta": cta, "product": product},
+                                        "ugc": {"engine": ugc_engine, "creator": "shop"}})
             try:
                 result = sm.make_video(product["name"], "", "ollama", progress, fake_audio=FAKE_AUDIO, visual_mode=mode,
                                        steps=lambda items: job.update(steps=items), seconds=seconds,
@@ -385,9 +387,10 @@ def town_run_order(order, job):
         job["message"] = msg
         TOWN.set_live(role=townlib.role_for(msg), message=msg, pct=job["pct"])
 
+    ugc = {"engine": TOWN.data["settings"][district].get("ugc"), "creator": district}
     if district == "whatif":
         idea, label = order["idea"], order["idea"]
-        story = storylib.normalize({"format": "whatif", "tone": "dramatic", "ending": "follow"})
+        story = storylib.normalize({"format": "whatif", "tone": "dramatic", "ending": "follow", "ugc": ugc})
     else:
         product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == order.get("product_id")), None)
         if not product:
@@ -395,7 +398,7 @@ def town_run_order(order, job):
             return
         idea, label = product["name"], order.get("label") or product["name"]
         story = storylib.normalize({"shop": {"format": order.get("format"), "cta": order.get("cta") or "cart",
-                                             "product": product}})
+                                             "product": product}, "ugc": ugc})
     TOWN.set_live(district=district, role="writer", message=f"Starting: {label}", pct=2, order=label)
     TOWN.log(district, "writer", f"Started: {label}")
     result = sm.make_video(idea, "", "ollama", progress, fake_audio=FAKE_AUDIO, seconds=seconds, story=story)
@@ -635,6 +638,8 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/settings":
             s = sm.load_settings()
             self.send_json({"has_key": bool(s["pexels_key"]), "has_pixabay_key": bool(s["pixabay_key"]),
+                            "has_hf_key": bool(s.get("higgsfield_key_id") and s.get("higgsfield_key_secret")),
+                            "creators": {k: ugclib.has_creator(sm.SETTINGS_DIR, k) for k in ("shop", "whatif")},
                             "ollama_model": s["ollama_model"], "version": sm.__version__,
                             "voice": s["voice"], "voices": VOICES, "ai_ready": ai.ai_ready(),
                             "visual_mode": s["visual_mode"], "ai_image_quality": s["ai_image_quality"],
@@ -645,6 +650,13 @@ class Handler(BaseHTTPRequestHandler):
                             "image_styles": [[k, v[0]] for k, v in sm.IMAGE_STYLES.items()]})
         elif url.path == "/api/story-options":
             self.send_json(story_options())
+        elif url.path.startswith("/creator/"):
+            key = url.path[9:].removesuffix(".jpg")
+            path = ugclib.creator_path(sm.SETTINGS_DIR, key)
+            if key in ("shop", "whatif") and os.path.isfile(path):
+                self.send_file(path, "image/jpeg")
+            else:
+                self.send_error(404)
         elif url.path == "/api/ping":
             self.send_json({"build": BUILD, "update": {k: UPDATE[k] for k in ("state", "message", "checked")},
                             "live_updates": bool(os.environ.get("SHORTS_SUPERVISED")), "every": UPDATE_EVERY})
@@ -737,6 +749,8 @@ class Handler(BaseHTTPRequestHandler):
             items = [s for s in storylib.load_series(sm.SETTINGS_DIR) if s.get("id") != sid]
             storylib.save_series(sm.SETTINGS_DIR, items)
             return self.send_json({"ok": True})
+        if route == "/api/creator":
+            return self.post_creator(body)
         if route == "/api/update/check":
             threading.Thread(target=check_for_update, daemon=True).start()
             return self.send_json({"ok": True})
@@ -801,6 +815,22 @@ class Handler(BaseHTTPRequestHandler):
         self.start("video", run_job, idea, str(body.get("style", "")).strip(), mode, seconds, script,
                    None if image_style == "auto" else image_style, story)
 
+    def post_creator(self, body):
+        """Save the face that talks in UGC hooks, for one district."""
+        from PIL import Image, ImageOps
+        key = body.get("district")
+        raw = body.get("image")
+        if key not in ("shop", "whatif") or not isinstance(raw, str) or "," not in raw:
+            return self.send_json({"error": "Pick a photo first."}, 400)
+        try:
+            img = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.b64decode(raw.split(",", 1)[1])))).convert("RGB")
+            img.thumbnail((1600, 1600))
+        except Exception:
+            return self.send_json({"error": "That file isn't a photo this app can read."}, 400)
+        os.makedirs(ugclib.creators_dir(sm.SETTINGS_DIR), exist_ok=True)
+        img.save(ugclib.creator_path(sm.SETTINGS_DIR, key), quality=92)
+        return self.send_json({"ok": True, "url": f"/creator/{key}.jpg?t={int(time.time())}"})
+
     def post_town_order(self, body):
         district = body.get("district")
         if district == "whatif":
@@ -848,7 +878,13 @@ class Handler(BaseHTTPRequestHandler):
         cta = body.get("cta") if body.get("cta") in shoplib.CTAS else shoplib.DEFAULT_CTA
         seconds = sm.clamp_seconds(body.get("seconds", 30))
         image_style = body.get("image_style") if body.get("image_style") in sm.IMAGE_STYLES else None
-        self.start("shop", run_shop_batch, product, formats, cta, mode, seconds, image_style,
+        ugc_engine = body.get("ugc") if body.get("ugc") in ugclib.ENGINES else "off"
+        if ugc_engine != "off" and not ugclib.has_creator(sm.SETTINGS_DIR, "shop"):
+            return self.send_json({"error": "Add a creator photo first (the face that talks in the hook)."}, 400)
+        s = sm.load_settings()
+        if ugc_engine == "higgsfield" and not (s.get("higgsfield_key_id") and s.get("higgsfield_key_secret")):
+            return self.send_json({"error": "Add your Higgsfield API key in Settings first, or pick the free creator."}, 400)
+        self.start("shop", run_shop_batch, product, formats, cta, mode, seconds, image_style, ugc_engine,
                    message=f"Making {len(formats)} video(s)...")
 
     def post_resume(self, body):
@@ -893,7 +929,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_settings(self, body):
         updates = {}
-        for k in ("pexels_key", "pixabay_key"):
+        for k in ("pexels_key", "pixabay_key", "higgsfield_key_id", "higgsfield_key_secret"):
             if str(body.get(k, "")).strip():
                 updates[k] = body[k]
         for k in ("ollama_model", "voice", "ai_image_quality", "visual_mode", "image_style"):

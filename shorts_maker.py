@@ -46,6 +46,7 @@ import imageio_ffmpeg
 
 import ai_images
 import shop as shoplib
+import ugc as ugclib
 import story as storylib
 
 __version__ = "2.0.0"
@@ -92,6 +93,8 @@ DEFAULT_SETTINGS = {
     "ai_image_quality": "standard",  # "fast", "standard" or "high"
     "video_seconds": "45",           # how long the finished video should be (30 to 90)
     "image_style": "auto",           # a key of IMAGE_STYLES, or "auto" to let the script decide
+    "higgsfield_key_id": "",         # only for the paid Higgsfield creator (console.higgsfield.ai)
+    "higgsfield_key_secret": "",
 }
 
 # The looks you can pick for AI pictures: key -> (name shown on the page, words given to the picture model)
@@ -1298,6 +1301,12 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
         which = settings.get("intro_button") if settings.get("intro_button") in ("subscribe", "follow", "both") else "subscribe"
         shop = (story or {}).get("shop")
         product_photos = shoplib.photo_paths(SETTINGS_DIR, shop["product"]) if shop else []
+        ugc = (story or {}).get("ugc")
+        creator = ugclib.creator_path(SETTINGS_DIR, ugc["creator"]) if ugc else None
+        if ugc and not os.path.isfile(creator):
+            warnings.append("UGC mode is on but there's no creator photo yet, so the hook uses normal pictures. "
+                            "Add a creator photo in Agent Town or on the TikTok Shop tab.")
+            ugc = None
         kinds = ["subscribe", "follow"] if which == "both" else [which]
         gap, length, click_at = (2.2, 2.2, 1.1) if len(kinds) > 1 else (0, 2.8, 1.4)
         badges = []
@@ -1321,18 +1330,50 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                 clips.append(clip)
                 mark(i + 1, "done")
                 continue
-            say(base, f"Scene {i + 1} of {len(scenes)}: recording the voice...")
             audio = os.path.join(tmp, f"s{i}.mp3")
             marks_file = os.path.join(tmp, f"marks{i}.json")
             marks = _read_json(marks_file) if os.path.exists(audio) else None
+            ugc_clip = None
+            if i == 0 and ugc and ugc["engine"] == "higgsfield":   # the paid creator: a real video with its own voice
+                ugc_clip = os.path.join(tmp, "ugc_hf.mp4")
+                try:
+                    if not (os.path.exists(ugc_clip) and os.path.getsize(ugc_clip) > 10_000):
+                        say(base, "Scene 1: sending the creator photo to Higgsfield...")
+                        hf = ugclib.Higgsfield(settings.get("higgsfield_key_id"), settings.get("higgsfield_key_secret"))
+                        url = hf.upload(creator)
+                        payload = ugclib.hf_payload(url, scene["narration"], shop["product"] if shop else None,
+                                                    "shop" if shop else "whatif",
+                                                    seconds=len(scene["narration"].split()) / WORDS_PER_SECOND)
+                        video_url = hf.generate(ugclib.HF_MODEL, payload, progress=lambda m: say(base, "Scene 1: " + m))
+                        ugclib.download(video_url, ugc_clip)
+                    run_ffmpeg([FFMPEG, "-y", "-i", ugc_clip, "-vn", "-q:a", "4", audio], "taking the creator's voice")
+                    marks = []
+                    _write_json(marks_file, marks)
+                except (ugclib.UGCError, PipelineError, OSError) as err:
+                    warnings.append(f"The Higgsfield creator didn't work ({err}) so the free creator was used instead.")
+                    ugc_clip, marks = None, None
+                    if os.path.exists(audio):
+                        os.remove(audio)
             if marks is None:
+                say(base, f"Scene {i + 1} of {len(scenes)}: recording the voice...")
                 marks = make_voice(scene["narration"], settings["voice"], audio, fake=fake_audio,
                                    rate=storylib.speech_rate(story))
                 _write_json(marks_file, marks)
             duration = audio_seconds(audio) + 0.25
 
             visual = None
-            if product_photos and (i % 2 == 0 or i == len(scenes) - 1):   # hook, every other scene and the call to action show the product
+            if i == 0 and ugc:
+                if ugc_clip:
+                    visual = ("ugcvideo", ugc_clip)
+                else:   # the free creator: the photo talks along with the voice
+                    say(base + step // 3, "Scene 1: the creator is talking...")
+                    clip_path = os.path.join(tmp, "ugc_free.mp4")
+                    try:
+                        ugclib.talking_photo(creator, audio, duration, clip_path, FFMPEG)
+                        visual = ("ugcvideo", clip_path)
+                    except (ugclib.UGCError, OSError) as err:
+                        warnings.append(f"The free creator clip didn't work ({err}).")
+            if not visual and product_photos and (i % 2 == 0 or i == len(scenes) - 1):   # hook, every other scene and the call to action show the product
                 prepared = os.path.join(tmp, f"s{i}_product.jpg")
                 prepare_product_photo(product_photos[(i // 2) % len(product_photos)], prepared)
                 visual = ("product", prepared)
@@ -1351,7 +1392,9 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                 prepared = os.path.join(tmp, f"s{i}_product.jpg")
                 prepare_product_photo(product_photos[i % len(product_photos)], prepared)
                 visual = ("product", prepared)
-            if visual and visual[0] == "product":
+            if visual and visual[0] == "ugcvideo":
+                visual = ("video", visual[1])
+            elif visual and visual[0] == "product":
                 visual = ("image", visual[1])
             elif visual and visual[0] == "image":
                 prepared = os.path.join(tmp, f"s{i}_photo.jpg")
@@ -1372,10 +1415,10 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                     render_caption([words[j] for j in chunk], chunk.index(wi), png)
                     caps.append((png, *windows[wi]))
             scene_len = duration
-            if i == 0 and not shop:  # a short opening line is stretched a little so every intro button gets its full moment
+            if i == 0 and not shop and not ugc:  # a short opening line is stretched a little so every intro button gets its full moment
                 scene_len = max(duration, max(b["times"][2] for b in badges) + 0.2)
             build_scene(i, visual[0], visual[1], audio, shade, caps, scene_len, clip,
-                        subscribe=subscribe_cards if i == 0 and not shop else None)   # product videos open on the product
+                        subscribe=subscribe_cards if i == 0 and not shop and not ugc else None)   # product videos open on the product
             clips.append(clip)
             done_scenes.add(i)
             state.update(done=sorted(done_scenes), used=[list(u) for u in used], updated=time.time())

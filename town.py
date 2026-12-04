@@ -41,8 +41,9 @@ DISTRICTS = {
 
 DEFAULTS = {
     "whatif": {"autopilot": False, "per_day": 3, "niche": "science, space and history", "seconds": 45,
-               "account": "", "post_times": "11:00, 15:00, 19:00"},
-    "shop": {"autopilot": False, "per_day": 3, "seconds": 30, "account": "", "post_times": "12:00, 17:00, 20:00"},
+               "account": "", "post_times": "11:00, 15:00, 19:00", "ugc": "off"},
+    "shop": {"autopilot": False, "per_day": 3, "seconds": 30, "account": "", "post_times": "12:00, 17:00, 20:00",
+             "ugc": "off"},
 }
 
 PINNED_PROMPT = """You grow TikTok accounts. Write ONE pinned comment for this video that makes viewers reply and follow.
@@ -202,6 +203,8 @@ class Town:
                     s["seconds"] = max(30, min(90, int(changes["seconds"])))
                 except (TypeError, ValueError):
                     pass
+            if changes.get("ugc") in ("off", "free", "higgsfield"):
+                s["ugc"] = changes["ugc"]
             if "account" in changes:
                 handle = re.sub(r"[^A-Za-z0-9._]", "", str(changes["account"]))[:24]
                 s["account"] = "@" + handle if handle else ""

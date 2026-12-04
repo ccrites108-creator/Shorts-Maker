@@ -17,6 +17,7 @@ import time
 import uuid
 
 import shop as shoplib
+import ugc as ugclib
 
 # --------------------------------------------------------------------------- story formats
 
@@ -119,6 +120,9 @@ def normalize(raw):
         "ending": _pick(raw.get("ending"), ENDINGS, DEFAULT_ENDING),
         "bible": " ".join(str(raw.get("bible") or "").split())[:400],
     }
+    ugc = ugclib.normalize(raw.get("ugc"))
+    if ugc:   # an AI creator says the hook
+        story["ugc"] = ugc
     shop = shoplib.normalize(raw.get("shop"))
     if shop:   # a TikTok Shop product video: the shop settings decide the script, not the story format
         story["shop"] = shop
