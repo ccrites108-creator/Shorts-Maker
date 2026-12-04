@@ -26,7 +26,7 @@ Free, open source (MIT) and everything runs on your own computer.
 Mac, first run only: `xattr -dr com.apple.quarantine <folder>` and `chmod +x "Start Shorts Maker.command"`.
 AI pictures need a GPU (Windows) or Apple silicon; Intel Macs should use stock footage.
 
-It checks GitHub for updates each time it starts (source in `update_source.txt`).
+It keeps itself up to date **while it's open**: every 2 minutes it checks GitHub (source in `update_source.txt`). When there's a new version it waits for the current video to finish, installs it, restarts in the same window and refreshes your page. No need to close anything. Settings has a **Check for updates now** button.
 
 ## Layout
 

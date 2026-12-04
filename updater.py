@@ -24,58 +24,94 @@ def _get(url, timeout=20):
     return urllib.request.urlopen(req, timeout=timeout).read()
 
 
-def main():
+def _source():
+    """(repo, branch) from update_source.txt, or None when updates are switched off."""
     try:
         spec = open(SOURCE_FILE, encoding="utf-8").read().strip()
     except OSError:
-        return
+        return None
     if not spec or "/" not in spec:
-        return
+        return None
     repo, _, branch = spec.partition(":")
-    branch = branch or "main"
+    return repo, branch or "main"
+
+
+def current_version():
     try:
-        sha = json.loads(_get(f"https://api.github.com/repos/{repo}/commits/{branch}", 10))["sha"]
+        return open(VERSION_FILE, encoding="utf-8").read().strip()
+    except OSError:
+        return ""
+
+
+def latest_version():
+    """The newest commit on GitHub, or None if it can't be checked (offline, rate limited...)."""
+    src = _source()
+    if not src:
+        return None
+    try:
+        return json.loads(_get(f"https://api.github.com/repos/{src[0]}/commits/{src[1]}", 10))["sha"]
     except Exception:
+        return None
+
+
+def update(sha=None, live=False):
+    """Download version `sha` (default: the newest) and replace the program files.
+    live=True is used while the app is running: the start-up scripts are left alone, because the one that is
+    running right now must not change under its own feet (they update on the next start).
+    Returns the list of changed file names, or None if nothing could be downloaded."""
+    src = _source()
+    sha = sha or latest_version()
+    if not src or not sha:
+        return None
+    data = _get(f"https://codeload.github.com/{src[0]}/zip/{sha}", 60)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    changed = []
+    for info in z.infolist():
+        parts = info.filename.split("/", 1)
+        if info.is_dir() or len(parts) < 2:
+            continue
+        name = parts[1]
+        if "/" in name:   # only the tests/ and docs/ folders, one level deep
+            folder, _, base = name.partition("/")
+            if folder not in ("tests", "docs") or "/" in base or not base.endswith((".py", ".md")):
+                continue
+            os.makedirs(os.path.join(HERE, folder), exist_ok=True)
+        if name in KEEP or not (name.endswith(ALLOWED) or name in ("LICENSE",)):
+            continue
+        if live and name.endswith((".bat", ".command")):
+            continue
+        dest = os.path.join(HERE, name)
+        new = z.read(info)
+        try:
+            if open(dest, "rb").read() == new:
+                continue
+        except OSError:
+            pass
+        tmp = dest + ".new"
+        with open(tmp, "wb") as f:
+            f.write(new)
+        os.replace(tmp, dest)   # all at once, so a running program never reads half a file
+        if name.endswith(".command") and sys.platform != "win32":
+            os.chmod(dest, 0o755)
+        changed.append(name)
+    with open(VERSION_FILE, "w", encoding="utf-8") as f:
+        f.write(sha)
+    return changed
+
+
+def main():
+    if not _source():
+        return
+    sha = latest_version()
+    if not sha:
         print("(Couldn't check for updates, carrying on with the current version.)")
         return
-    try:
-        have = open(VERSION_FILE, encoding="utf-8").read().strip()
-    except OSError:
-        have = ""
-    if have == sha:
+    if current_version() == sha:
         print("Shorts Maker is up to date.")
         return
     try:
-        data = _get(f"https://codeload.github.com/{repo}/zip/{sha}", 60)
-        z = zipfile.ZipFile(io.BytesIO(data))
-        changed = 0
-        for info in z.infolist():
-            parts = info.filename.split("/", 1)
-            if info.is_dir() or len(parts) < 2:
-                continue
-            name = parts[1]
-            if "/" in name:   # only the tests/ and docs/ folders, one level deep
-                folder, _, base = name.partition("/")
-                if folder not in ("tests", "docs") or "/" in base or not base.endswith((".py", ".md")):
-                    continue
-                os.makedirs(os.path.join(HERE, folder), exist_ok=True)
-            if name in KEEP or not (name.endswith(ALLOWED) or name in ("LICENSE",)):
-                continue
-            dest = os.path.join(HERE, name)
-            new = z.read(info)
-            try:
-                if open(dest, "rb").read() == new:
-                    continue
-            except OSError:
-                pass
-            with open(dest, "wb") as f:
-                f.write(new)
-            if name.endswith(".command") and sys.platform != "win32":
-                os.chmod(dest, 0o755)
-            changed += 1
-        with open(VERSION_FILE, "w", encoding="utf-8") as f:
-            f.write(sha)
-        print(f"Updated Shorts Maker ({changed} file(s) changed).")
+        changed = update(sha)
+        print(f"Updated Shorts Maker ({len(changed or [])} file(s) changed).")
     except Exception as err:
         print(f"(Update didn't finish: {err}. Carrying on with the current version.)")
 

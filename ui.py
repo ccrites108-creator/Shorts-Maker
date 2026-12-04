@@ -164,6 +164,10 @@ box-shadow:0 0 28px rgba(34,228,255,.25),0 0 50px rgba(255,62,207,.15)}
 .progress{border-color:rgba(34,228,255,.5);box-shadow:var(--glow),0 8px 30px rgba(0,0,0,.4);background:var(--card);backdrop-filter:blur(16px)}
 .phone{box-shadow:0 0 0 1px rgba(34,228,255,.3),0 0 40px rgba(34,228,255,.15),0 20px 60px rgba(0,0,0,.6)}
 .grid.wide{grid-template-columns:minmax(0,1fr)}
+.upd{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;display:flex;gap:12px;align-items:center;max-width:calc(100% - 32px);
+padding:12px 16px;border-radius:14px;background:rgba(10,14,32,.92);border:1px solid rgba(34,228,255,.5);box-shadow:var(--glow),0 12px 40px rgba(0,0,0,.5);backdrop-filter:blur(14px);font-size:14px}
+.upd .spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(34,228,255,.25);border-top-color:var(--accent2);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* ---------------------------------------------------------------- agent town */
 .townbar{display:flex;align-items:center;gap:14px;padding:14px 18px;margin-bottom:18px;border-radius:var(--r);border:1px solid var(--line);
@@ -543,6 +547,13 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <span class="hint" id="saved" style="margin-left:10px"></span>
   </div>
   <div class="card">
+    <h2>Updates</h2>
+    <div class="about">
+      <div id="updInfo">Checking...</div>
+      <div><button class="ghost" id="updCheck" type="button">Check for updates now</button> <span class="hint" id="updMsg"></span></div>
+    </div>
+  </div>
+  <div class="card">
     <h2>About</h2>
     <div class="about">
       <div>Shorts Maker is free and open source (MIT license). It updates itself when you open it.</div>
@@ -579,6 +590,7 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
 </div>
 </main>
 <footer>Shorts Maker · open source · MIT</footer>
+<div class="upd" id="upd" hidden><span class="spin"></span><span id="updTxt"></span><button class="mini" id="updBtn" hidden>Refresh now</button></div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -1327,6 +1339,47 @@ async function watchVideo(name) {
   const it = Array.isArray(items) ? items.find(x => x.name === name) : null;
   if (it) show(it.name, it.title, it.desc || ''); else setError('That video is no longer in your library.');
 }
+
+// ------------------------------------------------------------ live updates
+// The app updates itself while it's open. When it restarts with a new version, this page refreshes on its own
+// (or asks first if you're in the middle of typing or making a video).
+let myBuild = null, offlineSince = 0;
+function busyTyping() {
+  const a = document.activeElement;
+  return (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'checkbox') || !!timer || ($('editor') && !$('editor').hidden);
+}
+function updBanner(text, spin, btn) {
+  $('upd').hidden = !text; $('updTxt').textContent = text || '';
+  $('upd').querySelector('.spin').hidden = !spin; $('updBtn').hidden = !btn;
+}
+$('updBtn').onclick = () => location.reload();
+async function ping() {
+  let p;
+  try {
+    const r = await fetch('/api/ping', {cache: 'no-store'});
+    if (!r.ok) { if (myBuild) location.reload(); return; }   // a very different version answered: just reload
+    p = await r.json();
+  }
+  catch (e) { if (!offlineSince) offlineSince = Date.now();
+    if (Date.now() - offlineSince > 3000) updBanner('Restarting with the new version...', true, false); return; }
+  offlineSince = 0;
+  const st = (p.update || {}).state;
+  if (myBuild && p.build !== myBuild) {
+    if (busyTyping()) updBanner('Shorts Maker was updated. Refresh when you are ready.', false, true);
+    else { updBanner('Updated! Refreshing...', true, false); setTimeout(() => location.reload(), 600); }
+    return;
+  }
+  myBuild = myBuild || p.build;
+  if (st === 'waiting' || st === 'installing' || st === 'restarting') updBanner(p.update.message, true, false);
+  else if ($('updTxt').textContent && !$('updBtn').offsetParent) updBanner('');
+  $('updInfo').textContent = (p.live_updates
+    ? `Updates install by themselves while the app is open (checks every ${Math.round(p.every / 60)} min). `
+    : 'Live updates are off because the app was started without its launcher. ') +
+    (p.build && !p.build.startsWith('local') ? `Version ${p.build.slice(0, 7)}.` : '');
+  $('updMsg').textContent = (p.update || {}).message || '';
+}
+$('updCheck').onclick = async () => { $('updMsg').textContent = 'Checking...'; await api('/api/update/check', {}); setTimeout(ping, 2500); };
+setInterval(ping, 4000); ping();
 
 // ------------------------------------------------------------ start
 (async () => {

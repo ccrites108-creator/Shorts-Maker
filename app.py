@@ -30,6 +30,7 @@ import shop as shoplib
 import shorts_maker as sm
 import story as storylib
 import town as townlib
+import updater
 from ui import PAGE
 
 PORT = int(os.environ.get("SHORTS_PORT", "8765"))
@@ -57,10 +58,88 @@ class Busy(Exception):
     pass
 
 
+# --------------------------------------------------------------------------- live updates
+# The app checks GitHub every couple of minutes while it is open. When there's a new version it waits until
+# nothing is being made, swaps in the new files and restarts itself in the same window. The open page notices
+# and refreshes, so you never have to close anything.
+
+RESTART_CODE = 75   # tells the little supervisor process "start me again, I've just been updated"
+UPDATE_EVERY = max(30, int(os.environ.get("SHORTS_UPDATE_EVERY", "120")))
+BUILD = updater.current_version() or f"local-{int(time.time())}"
+UPDATE = {"pending": False, "state": "idle", "message": "", "checked": 0}
+SERVER = {"httpd": None}
+UPDATE_LOCK = threading.Lock()
+
+
+def jobs_running():
+    with LOCK:
+        return any(j["state"] == "running" for j in JOBS.values())
+
+
+def check_for_update(force=False):
+    """Look for a new version and, if there is one, install it and restart. Returns a short status."""
+    if not UPDATE_LOCK.acquire(blocking=False):
+        return "Already checking."
+    try:
+        UPDATE["checked"] = time.time()
+        latest = updater.latest_version()
+        if not latest:
+            UPDATE["message"] = "Couldn't reach GitHub to check for updates. Will try again soon."
+            return UPDATE["message"]
+        if latest == updater.current_version():
+            UPDATE["message"] = "You have the newest version."
+            return UPDATE["message"]
+        UPDATE.update(pending=True, state="waiting", message="A new version is ready. Installing it as soon as the current video is finished.")
+        while jobs_running():   # never cut a video off halfway
+            time.sleep(3)
+        UPDATE.update(state="installing", message="Installing the new version...")
+        try:
+            changed = updater.update(latest, live=True)
+        except Exception as err:
+            UPDATE.update(pending=False, state="idle", message=f"The update didn't download ({err}). Will try again soon.")
+            return UPDATE["message"]
+        if changed is None:
+            UPDATE.update(pending=False, state="idle", message="The update didn't download. Will try again soon.")
+            return UPDATE["message"]
+        if "requirements.txt" in changed:
+            subprocess.call([sys.executable, "-m", "pip", "install", "-q", "-r", os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")])
+        if not any(n.endswith(".py") or n == "requirements.txt" for n in changed):
+            UPDATE.update(pending=False, state="idle", message="Updated (no restart needed).")
+            return UPDATE["message"]
+        if not os.environ.get("SHORTS_SUPERVISED"):
+            UPDATE.update(pending=False, state="idle", message="A new version was installed. Close and reopen Shorts Maker to use it.")
+            return UPDATE["message"]
+        UPDATE.update(state="restarting", message="Restarting with the new version...")
+        print(f"\nInstalled an update ({len(changed)} file(s)). Restarting...\n")
+        threading.Timer(1.0, restart).start()
+        return UPDATE["message"]
+    finally:
+        UPDATE_LOCK.release()
+
+
+def restart():
+    """Quit straight away with RESTART_CODE; the supervisor starts the new version. (The operating system
+    frees the port. Shutting the server down politely first would let the program end with a normal exit
+    code before this one, and then it wouldn't come back.)"""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(RESTART_CODE)
+
+
+def update_loop():
+    time.sleep(20)
+    while True:
+        try:
+            check_for_update()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(UPDATE_EVERY)
+
+
 def start_job(kind, target, *args, message="Starting...", pct=1):
     """Run one job at a time in a background thread. Returns the job id (the page polls /api/status)."""
     with LOCK:
-        if any(j["state"] == "running" for j in JOBS.values()):
+        if UPDATE["pending"] or any(j["state"] == "running" for j in JOBS.values()):
             raise Busy()
         job_id = uuid.uuid4().hex[:8]
         JOBS[job_id] = {"state": "running", "kind": kind, "pct": pct, "message": message}
@@ -244,7 +323,7 @@ TOWN_PAUSE = {"until": 0}   # after a problem the town waits a little, so it doe
 def claim_slot(kind, message):
     """Take the one-job-at-a-time slot for the town, if it's free. Returns the job id or None."""
     with LOCK:
-        if any(j["state"] == "running" for j in JOBS.values()):
+        if UPDATE["pending"] or any(j["state"] == "running" for j in JOBS.values()):
             return None
         job_id = uuid.uuid4().hex[:8]
         JOBS[job_id] = {"state": "running", "kind": kind, "pct": 1, "message": message}
@@ -495,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.send_json({"id": start_job(kind, target, *args, message=message, pct=pct)})
         except Busy:
-            self.send_json({"error": BUSY}, 409)
+            self.send_json({"error": "Installing an update. Try again in a few seconds." if UPDATE["pending"] else BUSY}, 409)
 
     def send_file(self, path, ctype, download_name=None):
         size = os.path.getsize(path)
@@ -566,6 +645,9 @@ class Handler(BaseHTTPRequestHandler):
                             "image_styles": [[k, v[0]] for k, v in sm.IMAGE_STYLES.items()]})
         elif url.path == "/api/story-options":
             self.send_json(story_options())
+        elif url.path == "/api/ping":
+            self.send_json({"build": BUILD, "update": {k: UPDATE[k] for k in ("state", "message", "checked")},
+                            "live_updates": bool(os.environ.get("SHORTS_SUPERVISED")), "every": UPDATE_EVERY})
         elif url.path == "/api/town":
             self.send_json(TOWN.snapshot())
         elif url.path == "/api/shop/options":
@@ -654,6 +736,9 @@ class Handler(BaseHTTPRequestHandler):
             sid = str(body.get("id", ""))
             items = [s for s in storylib.load_series(sm.SETTINGS_DIR) if s.get("id") != sid]
             storylib.save_series(sm.SETTINGS_DIR, items)
+            return self.send_json({"ok": True})
+        if route == "/api/update/check":
+            threading.Thread(target=check_for_update, daemon=True).start()
             return self.send_json({"ok": True})
         if route == "/api/town/settings":
             try:
@@ -824,15 +909,52 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"ok": True})
 
 
+def supervise():
+    """A tiny parent process that keeps the real app running. When the app updates itself it exits with
+    RESTART_CODE and is started again straight away, in the same window, without opening a new browser tab."""
+    first = True
+    while True:
+        env = dict(os.environ, SHORTS_SUPERVISED="1")
+        if not first:
+            env["SHORTS_NO_BROWSER"] = "1"
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--serve"], env=env)
+        try:
+            code = proc.wait()
+        except KeyboardInterrupt:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            return
+        if code != RESTART_CODE:
+            sys.exit(code)
+        first = False
+        time.sleep(0.5)
+
+
 def main():
+    if "--serve" not in sys.argv and not os.environ.get("SHORTS_NO_SUPERVISOR"):
+        return supervise()
+    serve()
+
+
+def serve():
     os.makedirs(sm.OUTPUT_DIR, exist_ok=True)
-    try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:
+    server = None
+    for _ in range(20):   # right after a restart the old copy may need a moment to let go of the port
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            time.sleep(0.5)
+    if not server:
         raise SystemExit(f"Port {PORT} is already in use. Is Shorts Maker already open in another window?")
+    SERVER["httpd"] = server
     url = f"http://localhost:{PORT}"
     threading.Thread(target=town_loop, daemon=True).start()
-    print(f"\nShorts Maker is running at {url}")
+    if os.environ.get("SHORTS_SUPERVISED") and not os.environ.get("SHORTS_NO_UPDATES"):
+        threading.Thread(target=update_loop, daemon=True).start()
+    print(f"\nShorts Maker is running at {url}" + (f"  (version {BUILD[:7]})" if not BUILD.startswith("local") else ""))
     print("Keep this window open while you use it. Press Ctrl+C (or close the window) to stop.\n")
     if not os.environ.get("SHORTS_NO_BROWSER"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
