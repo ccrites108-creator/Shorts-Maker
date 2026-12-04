@@ -421,5 +421,59 @@ class CalmVoiceTests(unittest.TestCase):
         finally:
             sm.SETTINGS_FILE = old
 
+
+class SmoothVideoTests(unittest.TestCase):
+    def setUp(self):
+        import ai_images
+        self.ai = ai_images
+        self.saved = (ai_images.find_sd_cli, ai_images.video_ready, ai_images._run, ai_images.check_supported,
+                      ai_images.AI_DIR, ai_images.LOW_MARK)
+        self.dir = tempfile.mkdtemp()
+        ai_images.find_sd_cli = lambda: os.path.join(self.dir, "sd-cli")
+        ai_images.video_ready = lambda: True
+        ai_images.check_supported = lambda: None
+        ai_images.AI_DIR = self.dir
+        ai_images.LOW_MARK = os.path.join(self.dir, "low.txt")
+
+    def tearDown(self):
+        (self.ai.find_sd_cli, self.ai.video_ready, self.ai._run, self.ai.check_supported,
+         self.ai.AI_DIR, self.ai.LOW_MARK) = self.saved
+
+    def fake_frames(self, cmd, cwd, progress):
+        import subprocess
+        self.cmds.append(cmd)
+        if "--clip-on-cpu" not in cmd:
+            return 1, "out of memory"
+        out = os.path.dirname(cmd[cmd.index("-o") + 1])
+        subprocess.run([sm.FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=480x832:r=16:d=1",
+                        os.path.join(out, "clip_%02d.png")], check=True)
+        return 0, "ok"
+
+    def test_clip_retries_lighter_and_becomes_smooth_video(self):
+        self.cmds = []
+        self.ai._run = self.fake_frames
+        warnings, state = [], {}
+        kind, path = sm.ai_video_visual(0, 1, {"narration": "x", "image_prompt": "a fox running"}, "cinematic",
+                                        self.dir, lambda p, m: None, 0, warnings, state)
+        self.assertEqual(kind, "video")
+        self.assertEqual(len(self.cmds), 2)
+        self.assertIn("vid_gen", self.cmds[0])
+        self.assertGreater(sm.audio_seconds(path), 2.5)   # slowed and looped forward-backward
+        self.assertEqual(warnings, [])
+
+    def test_failed_clip_falls_back(self):
+        self.ai._run = lambda cmd, cwd, progress: (1, "crash")
+        warnings, state = [], {}
+        for i in range(3):
+            self.assertIsNone(sm.ai_video_visual(i, 3, {"narration": "x"}, "look", self.dir, lambda p, m: None, 0,
+                                                 warnings, state))
+        self.assertEqual(state["video_fails"], 2)
+        self.assertEqual(len(warnings), 2)
+
+
+class IntroBadgeTests(unittest.TestCase):
+    def test_no_button_by_default(self):
+        self.assertEqual(sm.DEFAULT_SETTINGS["intro_badge"], "none")
+
 if __name__ == "__main__":
     unittest.main()
