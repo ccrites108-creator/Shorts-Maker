@@ -258,6 +258,10 @@ def town_scout_whatif():
     used = TOWN.used_ideas()
     prompt = townlib.IDEA_PROMPT.format(niche=s["niche"], count=max(3, room),
                                         avoid="\n".join(f"- {u}" for u in used[-40:]) or "- (none yet)")
+    top = TOWN.top_performers("whatif")
+    if top:   # the growth agent tells the scout what the audience liked
+        prompt += ("\n\nThese earlier ideas got the most views, so make new ones in a similar spirit (not copies):\n" +
+                   "\n".join(f"- {m['label']}" for m in top))
     ideas = []
     for _ in range(3):
         try:
@@ -283,7 +287,9 @@ def town_scout_shop():
         if last != note:
             TOWN.log("shop", "scout", note)
         return False
-    product, fmt = TOWN.next_shop_pick(products, list(shoplib.SHOP_FORMATS))
+    best = [f for f, _ in TOWN.format_scores("shop")][:2]   # the growth agent's favourite styles come up more often
+    formats = best + list(shoplib.SHOP_FORMATS)
+    product, fmt = TOWN.next_shop_pick(products, formats)
     label = f"{product['name']} ({shoplib.SHOP_FORMATS[fmt]['name']})"
     TOWN.add_order("shop", product_id=product["id"], format=fmt, label=label, by="auto")
     TOWN.log("shop", "scout", f"Picked the next video: {label}")
@@ -315,9 +321,45 @@ def town_run_order(order, job):
     TOWN.log(district, "writer", f"Started: {label}")
     result = sm.make_video(idea, "", "ollama", progress, fake_audio=FAKE_AUDIO, seconds=seconds, story=story)
     TOWN.set_live(role="publisher", message="Caption ready. Queued for posting.", pct=100)
-    TOWN.record_video(district, result, label)
     TOWN.log(district, "publisher", f"Finished \"{result['title']}\". Caption and hashtags are ready.", video=result["name"])
-    time.sleep(2.5)   # let the publisher have their moment on the map
+    time.sleep(2)   # let the publisher have their moment on the map
+    TOWN.set_live(role="grower", message="Growth plan: picking a posting time and writing a pinned comment...", pct=100)
+    post_at = TOWN.next_post_slot(district)
+    pinned = growth_comment(district, result["title"])
+    TOWN.record_video(district, result, label, order=order, pinned=pinned, post_at=post_at)
+    when = time.strftime("%a %I:%M %p", time.localtime(post_at)).replace(" 0", " ")
+    TOWN.log(district, "grower", f"Best time to post \"{result['title']}\": {when}. Pinned comment ready: {pinned}")
+    time.sleep(2)
+
+
+def growth_comment(district, title):
+    """A pinned comment that gets replies. Falls back to a solid template if the model can't help."""
+    kind = "What if science and history stories" if district == "whatif" else "useful product finds"
+    try:
+        data = sm._first_json(sm.ask_ollama(townlib.PINNED_PROMPT.format(title=title, kind=kind), sm.load_settings()))
+        text = " ".join(str(data.get("comment") or "").split()).strip('"')
+        if 4 <= len(text.split()) <= 40 and "#" not in text:
+            return text
+    except Exception:
+        pass
+    return townlib.PINNED_FALLBACK[district]
+
+
+def growth_follow_ups(district):
+    """When a video does far better than usual, the growth agent orders a Part 2 while the topic is hot."""
+    for m in TOWN.winners(district):
+        o = m.get("order") or {}
+        if district == "whatif" and o.get("idea"):
+            idea = f"Part 2 of: {o['idea']} Go deeper into what happens next, with new details."
+            TOWN.add_order("whatif", idea=idea, label="Part 2: " + o["idea"], by="growth")
+        elif district == "shop" and o.get("product_id"):
+            fmt = next((f for f in shoplib.SHOP_FORMATS if f != o.get("format")), shoplib.DEFAULT_FORMAT)
+            TOWN.add_order("shop", product_id=o["product_id"], format=fmt, by="growth",
+                           label=f"Follow-up: {m['label']} ({shoplib.SHOP_FORMATS[fmt]['name']})")
+        else:
+            continue
+        TOWN.mark_followed_up(m["name"])
+        TOWN.log(district, "grower", f"\"{m['title']}\" is a hit ({m['stats']['views']:,} views). Ordered a follow-up while it's hot.")
 
 
 def town_tick():
@@ -620,6 +662,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": str(err)}, 400)
         if route == "/api/town/order":
             return self.post_town_order(body)
+        if route == "/api/town/stats":
+            try:
+                entry = TOWN.set_stats(str(body.get("name", "")), body.get("views"), body.get("followers"),
+                                       body.get("posted") if isinstance(body.get("posted"), bool) else None)
+            except ValueError as err:
+                return self.send_json({"error": str(err)}, 404)
+            growth_follow_ups(entry["district"])
+            return self.send_json({"ok": True})
         if route == "/api/town/remove":
             TOWN.remove_order(str(body.get("id", "")))
             return self.send_json({"ok": True})

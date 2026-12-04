@@ -29,18 +29,33 @@ ROLES = [
     ("director", "Director", "Records the voice and finds the pictures"),
     ("editor", "Editor", "Adds captions and cuts the video"),
     ("publisher", "Publisher", "Writes the caption and queues it for posting"),
+    ("grower", "Growth", "Grows the account: posting times, pinned comments, Part 2s of hits"),
 ]
 
 DISTRICTS = {
     "whatif": {"name": "What If Studio", "tagline": "Imagines big changes and turns them into stories",
-               "agents": ["Nova", "Quill", "Rex", "Echo", "Pip"]},
+               "agents": ["Nova", "Quill", "Rex", "Echo", "Pip", "Vega"]},
     "shop": {"name": "TikTok Shop Market", "tagline": "Turns your products into sales videos",
-             "agents": ["Scout", "Penny", "Lumen", "Cutter", "Dash"]},
+             "agents": ["Scout", "Penny", "Lumen", "Cutter", "Dash", "Blaze"]},
 }
 
 DEFAULTS = {
-    "whatif": {"autopilot": False, "per_day": 3, "niche": "science, space and history", "seconds": 45},
-    "shop": {"autopilot": False, "per_day": 3, "seconds": 30},
+    "whatif": {"autopilot": False, "per_day": 3, "niche": "science, space and history", "seconds": 45,
+               "account": "", "post_times": "11:00, 15:00, 19:00"},
+    "shop": {"autopilot": False, "per_day": 3, "seconds": 30, "account": "", "post_times": "12:00, 17:00, 20:00"},
+}
+
+PINNED_PROMPT = """You grow TikTok accounts. Write ONE pinned comment for this video that makes viewers reply and follow.
+
+Video: {title}
+Account type: {kind}
+
+It must be a short, specific question or a fun choice (A or B?), under 20 words, then a short reason to follow.
+No hashtags. No fake claims. Return ONLY valid JSON: {{"comment": "..."}}"""
+
+PINNED_FALLBACK = {
+    "whatif": "Would you want to live in that world? Yes or no, tell me why. Follow for a new What if every day.",
+    "shop": "Would you use this at home, at work or on the go? Follow for more useful finds.",
 }
 
 MAX_PER_DAY = 12
@@ -60,6 +75,8 @@ Return ONLY valid JSON: {{"ideas": ["What if ...?", "What if ...?"]}}"""
 def role_for(message):
     """Which agent is busy, judging from a pipeline progress message."""
     m = (message or "").lower()
+    if re.search(r"growth|posting time|pinned|part 2", m):
+        return "grower"
     if re.search(r"idea|scouting|picking the next", m):
         return "scout"
     if re.search(r"script|writing|hook", m):
@@ -96,6 +113,31 @@ def clean_ideas(data, avoid=()):
             out.append(text[:140])
     return out
 
+def parse_times(text):
+    """'11:00, 3pm, 19:30' -> ['11:00', '15:00', '19:30'] (sorted, at most 6)."""
+    out = set()
+    for part in re.split(r"[,;\s]+", str(text or "")):
+        m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", part.strip().lower())
+        if not m:
+            continue
+        h, mnt, ap = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        if 0 <= h < 24 and 0 <= mnt < 60:
+            out.add(f"{h:02d}:{mnt:02d}")
+    return sorted(out)[:6]
+
+
+def median(values):
+    v = sorted(values)
+    if not v:
+        return 0
+    mid = len(v) // 2
+    return v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2
+
+
 # --------------------------------------------------------------------------- the town's saved state
 
 
@@ -122,6 +164,15 @@ class Town:
         data["settings"] = settings
         for key in ("queue", "log", "ideas_used", "made"):
             data[key] = data.get(key) if isinstance(data.get(key), list) else []
+        data["made"] = [m for m in data["made"] if isinstance(m, dict) and m.get("name")]
+        for m in data["made"]:   # entries saved by an older version
+            m["stats"] = m.get("stats") if isinstance(m.get("stats"), dict) else {}
+            m.setdefault("status", "ready")
+            m.setdefault("pinned", "")
+            m.setdefault("post_at", None)
+            m.setdefault("order", {})
+            m.setdefault("label", m.get("title", ""))
+            m.setdefault("title", m["name"])
         data["today"] = data.get("today") if isinstance(data.get("today"), dict) else {}
         data["shop_cursor"] = int(data.get("shop_cursor") or 0)
         return data
@@ -151,6 +202,11 @@ class Town:
                     s["seconds"] = max(30, min(90, int(changes["seconds"])))
                 except (TypeError, ValueError):
                     pass
+            if "account" in changes:
+                handle = re.sub(r"[^A-Za-z0-9._]", "", str(changes["account"]))[:24]
+                s["account"] = "@" + handle if handle else ""
+            if "post_times" in changes:
+                s["post_times"] = ", ".join(parse_times(changes["post_times"])) or DEFAULTS[district]["post_times"]
             if "niche" in changes and district == "whatif":
                 s["niche"] = " ".join(str(changes["niche"]).split())[:120] or DEFAULTS["whatif"]["niche"]
             self.save()
@@ -190,12 +246,12 @@ class Town:
         return order
 
     def next_order(self):
-        """The oldest waiting order, taken off the queue. Orders someone placed by hand go first."""
+        """The oldest waiting order, taken off the queue. Your orders go first, then Part 2s the growth agent asked for."""
         with self.lock:
             q = self.data["queue"]
             if not q:
                 return None
-            pick = next((o for o in q if o.get("by") == "you"), q[0])
+            pick = next((o for o in q if o.get("by") == "you"), None) or next((o for o in q if o.get("by") == "growth"), q[0])
             q.remove(pick)
             self.save()
             return pick
@@ -237,12 +293,79 @@ class Town:
             self.data["log"] = (self.data["log"] + [entry])[-80:]
             self.save()
 
-    def record_video(self, district, result, label):
+    def record_video(self, district, result, label, order=None, pinned="", post_at=None):
+        entry = {"t": time.time(), "district": district, "name": result["name"], "title": result["title"],
+                 "label": label, "pinned": pinned, "post_at": post_at, "status": "ready", "stats": {},
+                 "order": {k: v for k, v in (order or {}).items() if k in ("idea", "product_id", "format", "part")}}
         with self.lock:
-            self.data["made"] = (self.data["made"] + [{"t": time.time(), "district": district, "name": result["name"],
-                                                       "title": result["title"], "label": label}])[-100:]
+            self.data["made"] = (self.data["made"] + [entry])[-100:]
             self.save()
         self.count_made(district)
+        return entry
+
+    # ---- the growth agent
+    def next_post_slot(self, district, now=None):
+        """The next posting time from the district's schedule that no other waiting video has taken."""
+        now = now or time.time()
+        times = parse_times(self.data["settings"][district]["post_times"]) or ["18:00"]
+        taken = {m.get("post_at") for m in self.data["made"] if m["district"] == district and m.get("status") == "ready"}
+        base = time.localtime(now)
+        for day in range(0, 30):
+            for hm in times:
+                h, mnt = map(int, hm.split(":"))
+                ts = time.mktime((base.tm_year, base.tm_mon, base.tm_mday + day, h, mnt, 0, 0, 0, -1))
+                if ts > now + 600 and ts not in taken:
+                    return ts
+        return now + 3600
+
+    def find_made(self, name):
+        return next((m for m in self.data["made"] if m["name"] == name), None)
+
+    def set_stats(self, name, views=None, followers=None, posted=None):
+        with self.lock:
+            m = self.find_made(name)
+            if not m:
+                raise ValueError("that video isn't in the town's list")
+            for key, val in (("views", views), ("followers", followers)):
+                if val not in (None, ""):
+                    try:
+                        m["stats"][key] = max(0, int(float(val)))
+                    except (TypeError, ValueError):
+                        pass
+            if posted is not None:
+                m["status"] = "posted" if posted else "ready"
+            if m["stats"]:
+                m["status"] = "posted"
+            self.save()
+            return dict(m)
+
+    def winners(self, district):
+        """Videos doing at least twice as well as the district's usual video (needs 3+ with numbers), not yet followed up."""
+        rated = [m for m in self.data["made"] if m["district"] == district and m["stats"].get("views") is not None]
+        if len(rated) < 3:
+            return []
+        typical = median([m["stats"]["views"] for m in rated])
+        return [m for m in rated if m["stats"]["views"] >= max(2 * typical, 1) and not m.get("followed_up")]
+
+    def mark_followed_up(self, name):
+        with self.lock:
+            m = self.find_made(name)
+            if m:
+                m["followed_up"] = True
+                self.save()
+
+    def top_performers(self, district, n=3):
+        rated = [m for m in self.data["made"] if m["district"] == district and m["stats"].get("views")]
+        return sorted(rated, key=lambda m: -m["stats"]["views"])[:n]
+
+    def format_scores(self, district):
+        """Average views per shop format, best first, from the videos you added numbers to."""
+        sums = {}
+        for m in self.data["made"]:
+            fmt = (m.get("order") or {}).get("format")
+            if m["district"] == district and fmt and m["stats"].get("views") is not None:
+                sums.setdefault(fmt, []).append(m["stats"]["views"])
+        return sorted(((f, sum(v) / len(v)) for f, v in sums.items()), key=lambda x: -x[1])
 
     def set_live(self, **fields):
         with self.lock:
@@ -266,7 +389,9 @@ class Town:
                     "queue": [{"id": o["id"], "label": o.get("label") or o.get("idea") or "", "by": o.get("by", "auto")}
                               for o in self.waiting(key)][:10],
                     "busy": busy, "pct": self.live["pct"] if busy else 0,
-                    "made": [m for m in self.data["made"] if m["district"] == key][-6:][::-1],
+                    "made": [m for m in self.data["made"] if m["district"] == key][-8:][::-1],
+                    "followers": sum(int(m["stats"].get("followers") or 0) for m in self.data["made"] if m["district"] == key),
+                    "views": sum(int(m["stats"].get("views") or 0) for m in self.data["made"] if m["district"] == key),
                 })
             return {"districts": districts, "log": self.data["log"][-25:][::-1],
                     "live": dict(self.live), "roles": [{"key": r, "name": n, "does": w} for r, n, w in ROLES]}

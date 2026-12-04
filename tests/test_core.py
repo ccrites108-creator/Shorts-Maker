@@ -1,5 +1,5 @@
 """Offline tests: no network, no Ollama. Run with:  python -m unittest discover tests"""
-import os, sys, tempfile, unittest
+import os, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SHORTS_SETTINGS_DIR", tempfile.mkdtemp())
@@ -139,6 +139,35 @@ class TownTests(unittest.TestCase):
         t = town.Town(tempfile.mkdtemp())
         picks = [t.next_shop_pick([{"id": "a"}, {"id": "b"}], ["f1", "f2"]) for _ in range(4)]
         self.assertEqual(len({(p["id"], f) for p, f in picks}), 4)
+
+
+class GrowthTests(unittest.TestCase):
+    def test_parse_times(self):
+        self.assertEqual(town.parse_times("7pm, 11:00; 3pm junk 25:00 12am"), ["00:00", "11:00", "15:00", "19:00"])
+
+    def test_post_slots_dont_collide(self):
+        t = town.Town(tempfile.mkdtemp())
+        t.update_settings("shop", {"post_times": "10:00, 18:00", "account": "@my shop!"})
+        self.assertEqual(t.data["settings"]["shop"]["account"], "@myshop")
+        first = t.next_post_slot("shop")
+        t.record_video("shop", {"name": "a.mp4", "title": "A"}, "A", post_at=first)
+        second = t.next_post_slot("shop")
+        self.assertGreater(second, first)
+        self.assertIn(time.strftime("%H:%M", time.localtime(second)), ("10:00", "18:00"))
+
+    def test_winners_and_scores(self):
+        t = town.Town(tempfile.mkdtemp())
+        for n, views in enumerate([100, 120, 90, 900]):
+            t.record_video("shop", {"name": f"{n}.mp4", "title": str(n)}, str(n), order={"format": "gift" if n == 3 else "demo"})
+            t.set_stats(f"{n}.mp4", views=views, followers=n)
+        self.assertEqual([m["name"] for m in t.winners("shop")], ["3.mp4"])
+        t.mark_followed_up("3.mp4")
+        self.assertEqual(t.winners("shop"), [])
+        self.assertEqual(t.format_scores("shop")[0][0], "gift")
+        self.assertEqual(t.find_made("0.mp4")["status"], "posted")
+        snap = [d for d in t.snapshot()["districts"] if d["key"] == "shop"][0]
+        self.assertEqual((snap["followers"], snap["views"]), (6, 1210))
+        self.assertEqual(len(snap["agents"]), 6)
 
 
 if __name__ == "__main__":

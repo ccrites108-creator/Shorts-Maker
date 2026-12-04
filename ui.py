@@ -206,7 +206,19 @@ background-image:radial-gradient(circle,rgba(255,255,255,.5) 1px,transparent 1.5
 .route path{fill:none;stroke:color-mix(in srgb,var(--c) 45%,transparent);stroke-width:.6;stroke-dasharray:1.6 1.4}
 .district.busy .route path{stroke:var(--c);animation:flow 1s linear infinite;filter:drop-shadow(0 0 1.5px var(--c))}
 @keyframes flow{to{stroke-dashoffset:-3}}
-.station{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;width:20%}
+.station{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;width:17%}
+.handle{font-size:12px;color:var(--c);font-weight:600;margin-top:2px}
+.stats{display:flex;gap:14px;margin-top:6px;font-size:12px;color:var(--muted)}.stats b{color:#fff;font-size:14px}
+.plan{border:1px solid var(--line);border-radius:12px;background:var(--bg2);margin-bottom:6px}
+.plan summary{display:flex;gap:8px;align-items:center;padding:8px 10px;font-weight:500;font-size:13px;list-style:none}
+.plan summary::-webkit-details-marker{display:none}
+.plan summary>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chipx{font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:980px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.chipx.posted{color:#05060d;background:var(--ok);border-color:var(--ok)}
+.chipx.time{color:var(--c);border-color:color-mix(in srgb,var(--c) 50%,transparent)}
+.plan .pb{padding:0 10px 10px;display:grid;gap:8px;font-size:13px}
+.plan .pin{background:rgba(255,255,255,.04);border-left:2px solid var(--c);padding:6px 9px;border-radius:6px}
+.plan .row input{width:96px;padding:6px 9px}
 .bldg{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;font-size:20px;
 background:linear-gradient(160deg,rgba(255,255,255,.12),rgba(255,255,255,.02));border:1px solid color-mix(in srgb,var(--c) 45%,transparent);
 box-shadow:inset 0 0 14px color-mix(in srgb,var(--c) 25%,transparent);transition:.3s;backdrop-filter:blur(4px)}
@@ -1129,8 +1141,10 @@ $('shopGo').onclick = async () => {
 
 // ------------------------------------------------------------ agent town
 let townTimer = null, townState = null, townBuilt = false, townProducts = [], townFormats = [];
-const STATIONS = {scout: [12, 30, '🛰️'], writer: [31, 66, '✍️'], director: [50, 28, '🎬'], editor: [69, 66, '🎞️'], publisher: [88, 30, '🚀']};
-const ROLE_ACT = {scout: 'is scouting', writer: 'is writing', director: 'is directing', editor: 'is editing', publisher: 'is publishing'};
+const STATIONS = {scout: [9, 30, '🛰️'], writer: [25, 66, '✍️'], director: [42, 28, '🎬'], editor: [58, 66, '🎞️'], publisher: [75, 30, '🚀'], grower: [91, 66, '📈']};
+const ROLE_ACT = {scout: 'is scouting', writer: 'is writing', director: 'is directing', editor: 'is editing', publisher: 'is publishing', grower: 'is planning growth'};
+const fmtWhen = ts => ts ? new Date(ts * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : '';
+const num = n => (n || 0).toLocaleString();
 function robot() {
   const s = 'http://www.w3.org/2000/svg', svg = document.createElementNS(s, 'svg');
   svg.setAttribute('viewBox', '0 0 30 34');
@@ -1152,8 +1166,10 @@ function buildDistrict(d) {
   const auto = el('input', {type: 'checkbox', 'aria-label': 'Autopilot for ' + d.name});
   auto.onchange = () => api('/api/town/settings', {district: d.key, autopilot: auto.checked}).then(loadTown);
   box.append(el('div', {class: 'dhead'},
-    el('div', {}, el('h2', {}, d.name), el('div', {class: 't'}, d.tagline), el('label', {class: 'switch'}, auto, el('span', {}, 'Autopilot'))),
-    el('div', {class: 'count'}, el('b', {class: 'today'}, '0'), el('span', {class: 'quota'}, 'made today'))));
+    el('div', {}, el('h2', {}, d.name), el('div', {class: 't'}, d.tagline), el('div', {class: 'handle'}),
+      el('label', {class: 'switch'}, auto, el('span', {}, 'Autopilot'))),
+    el('div', {class: 'count'}, el('b', {class: 'today'}, '0'), el('span', {class: 'quota'}, 'made today'),
+      el('div', {class: 'stats'}, el('span', {}, el('b', {class: 'fol'}, '0'), ' new followers'), el('span', {}, el('b', {class: 'vws'}, '0'), ' views')))));
   const plot = el('div', {class: 'plot'}, el('div', {class: 'sky'}), el('div', {class: 'skyline'}), el('div', {class: 'floor'}));
   const sk = plot.querySelector('.skyline');
   for (let i = 0; i < 26; i++) { const b = el('i'); b.style.height = (25 + ((i * 37) % 70)) + '%'; sk.append(b); }
@@ -1181,7 +1197,7 @@ function buildDistrict(d) {
     go.onclick = async () => { const r = await api('/api/town/order', {district: 'shop', product_id: sel.value, format: fmt.value}); if (r.error) setError(r.error); else { setError(''); loadTown(); } };
     order.append(sel, fmt, go);
   }
-  const per = el('input', {type: 'number', min: '1', max: '12', 'aria-label': 'Videos per day'});
+  const per = el('input', {type: 'number', class: 'perday', min: '1', max: '12', 'aria-label': 'Videos per day'});
   per.onchange = () => api('/api/town/settings', {district: d.key, per_day: +per.value}).then(loadTown);
   const set = el('div', {class: 'dset'}, el('span', {}, 'Up to'), per, el('span', {}, 'videos a day on autopilot'));
   if (d.key === 'whatif') {
@@ -1192,9 +1208,37 @@ function buildDistrict(d) {
   box.append(el('div', {class: 'dbody'},
     el('div', {}, el('div', {class: 'lab'}, 'Order a video'), order),
     el('div', {}, el('div', {class: 'lab'}, 'Waiting in line'), el('div', {class: 'queue'})),
-    el('div', {}, el('div', {class: 'lab'}, 'Recently finished'), el('div', {class: 'made'})),
-    set));
+    el('div', {}, el('div', {class: 'lab'}, 'Posting plan from the growth agent'), el('div', {class: 'made'})),
+    set, growthSet(d)));
   return box;
+}
+function growthSet(d) {
+  const acct = el('input', {class: 'acct', placeholder: '@youraccount', maxlength: '25', style: 'width:150px', 'aria-label': 'TikTok account'});
+  acct.onchange = () => api('/api/town/settings', {district: d.key, account: acct.value}).then(loadTown);
+  const times = el('input', {class: 'times', placeholder: '11:00, 15:00, 19:00', maxlength: '60', style: 'flex:1;min-width:150px', 'aria-label': 'Posting times'});
+  times.onchange = () => api('/api/town/settings', {district: d.key, post_times: times.value}).then(loadTown);
+  return el('div', {class: 'dset'}, el('span', {}, 'TikTok account'), acct, el('span', {}, 'posts at'), times);
+}
+function planItem(v) {
+  const det = el('details', {class: 'plan', 'data-name': v.name});
+  const st = v.status === 'posted' ? el('span', {class: 'chipx posted'}, 'posted') : el('span', {class: 'chipx time'}, v.post_at ? 'post ' + fmtWhen(v.post_at) : 'ready');
+  det.append(el('summary', {}, el('span', {title: v.title}, v.title), st));
+  const views = el('input', {type: 'number', min: '0', placeholder: 'Views', 'aria-label': 'Views'});
+  const fol = el('input', {type: 'number', min: '0', placeholder: 'Followers', 'aria-label': 'New followers'});
+  if (v.stats && v.stats.views != null) views.value = v.stats.views;
+  if (v.stats && v.stats.followers != null) fol.value = v.stats.followers;
+  const save = miniBtn('Save numbers', async () => { const r = await api('/api/town/stats', {name: v.name, views: views.value, followers: fol.value});
+    if (r.error) setError(r.error); else loadTown(); });
+  const watch = miniBtn('Watch', () => watchVideo(v.name));
+  const copy = miniBtn('Copy', () => navigator.clipboard.writeText(v.pinned || ''));
+  const posted = miniBtn(v.status === 'posted' ? 'Mark not posted' : 'Mark posted', async () => {
+    await api('/api/town/stats', {name: v.name, posted: v.status !== 'posted'}); loadTown(); });
+  det.append(el('div', {class: 'pb'},
+    v.pinned ? el('div', {class: 'pin'}, el('b', {}, 'Pinned comment: '), v.pinned, ' ', copy) : '',
+    el('div', {class: 'row'}, watch, posted),
+    el('div', {class: 'row'}, views, fol, save),
+    el('div', {class: 'hint', style: 'margin:0'}, 'Add the numbers from TikTok a day or two after posting. The growth agent orders a follow-up for hits and steers the scout toward what works.')));
+  return det;
 }
 function placeAgents(box, d) {
   const plot = box.querySelector('.plot');
@@ -1226,16 +1270,24 @@ async function loadTown() {
     const auto = box.querySelector('.switch input'); if (document.activeElement !== auto) auto.checked = d.settings.autopilot;
     box.querySelector('.today').textContent = d.made_today;
     box.querySelector('.quota').textContent = `of ${d.settings.per_day} today`;
-    const per = box.querySelector('input[type=number]'); if (document.activeElement !== per) per.value = d.settings.per_day;
+    const per = box.querySelector('.perday'); if (document.activeElement !== per) per.value = d.settings.per_day;
     const niche = box.querySelector('.niche'); if (niche && document.activeElement !== niche) niche.value = d.settings.niche || '';
     const q = box.querySelector('.queue'); q.innerHTML = '';
     if (!d.queue.length) q.append(el('div', {class: 'hint', style: 'margin:0'}, d.settings.autopilot ? 'The scout will find the next one.' : 'Nothing waiting.'));
     d.queue.forEach(o => { const x = el('button', {type: 'button', 'aria-label': 'Remove'}, '✕');
       x.onclick = () => api('/api/town/remove', {id: o.id}).then(loadTown);
-      q.append(el('div', {class: 'qi'}, el('em', {}, o.by === 'you' ? 'you' : 'auto'), el('span', {title: o.label}, o.label), x)); });
-    const m = box.querySelector('.made'); m.innerHTML = '';
-    if (!d.made.length) m.append(el('div', {class: 'hint', style: 'margin:0'}, 'No videos yet.'));
-    d.made.forEach(v => { const a = el('a', {href: '#library'}, '▶ ' + v.title); a.onclick = e => { e.preventDefault(); watchVideo(v.name); }; m.append(a); });
+      q.append(el('div', {class: 'qi'}, el('em', {}, o.by || 'auto'), el('span', {title: o.label}, o.label), x)); });
+    const m = box.querySelector('.made');
+    if (!m.contains(document.activeElement)) {   // don't redraw while you're typing numbers in
+      const open = new Set([...m.querySelectorAll('details[open]')].map(x => x.dataset.name));
+      m.innerHTML = '';
+      if (!d.made.length) m.append(el('div', {class: 'hint', style: 'margin:0'}, 'No videos yet.'));
+      d.made.forEach(v => { const it = planItem(v); if (open.has(v.name)) it.open = true; m.append(it); });
+    }
+    box.querySelector('.handle').textContent = d.settings.account || 'Set this district\'s TikTok account below';
+    box.querySelector('.fol').textContent = num(d.followers); box.querySelector('.vws').textContent = num(d.views);
+    const acct = box.querySelector('.acct'); if (document.activeElement !== acct) acct.value = d.settings.account || '';
+    const times = box.querySelector('.times'); if (document.activeElement !== times) times.value = d.settings.post_times || '';
     if (d.key === 'shop') {
       const sel = box.querySelector('.prodsel'), fmt = box.querySelector('.fmtsel');
       if (document.activeElement !== sel) { const keep = sel.value;
