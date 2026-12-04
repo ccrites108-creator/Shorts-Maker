@@ -233,5 +233,34 @@ class TikTokTests(unittest.TestCase):
         self.assertEqual(t.find_made("a.mp4")["status"], "sent")
 
 
+
+class LibraryTests(unittest.TestCase):
+    def test_every_video_shows_with_its_source(self):
+        import app
+        out = tempfile.mkdtemp()
+        old_out, old_town = sm.OUTPUT_DIR, app.TOWN
+        sm.OUTPUT_DIR = out
+        app.TOWN = town.Town(tempfile.mkdtemp())
+        try:
+            def make(name, notes):
+                open(os.path.join(out, name + ".mp4"), "wb").close()
+                with open(os.path.join(out, name + ".txt"), "w", encoding="utf-8") as f:
+                    f.write(notes)
+            make("20261204-100000-agent", "Agent video\n\nCaption")
+            make("20261204-110000-mine", "My video\n\nCaption\n\n--- script (check the facts!) ---\n- hi")
+            make("20261204-120000-product", "Product video\n\nCap\n\n--- product ---\nMug\n")
+            app.TOWN.record_video("shop", {"name": "20261204-100000-agent.mp4", "title": "Agent video"}, "x",
+                                  post_at=time.time() + 3600)
+            items = {it["name"][:15]: it for it in app.list_videos()}
+            self.assertEqual(len(items), 3)
+            self.assertEqual(items["20261204-100000"]["source"], "shop")
+            self.assertEqual(items["20261204-100000"]["status"], "ready")
+            self.assertIn("post_at", items["20261204-100000"])
+            self.assertEqual(items["20261204-110000"]["source"], "create")
+            self.assertEqual(items["20261204-120000"]["source"], "shop_tab")
+            self.assertEqual(app.list_videos()[0]["title"], "Product video")   # newest first
+        finally:
+            sm.OUTPUT_DIR, app.TOWN = old_out, old_town
+
 if __name__ == "__main__":
     unittest.main()
