@@ -95,6 +95,8 @@ DEFAULT_SETTINGS = {
     "image_style": "auto",           # a key of IMAGE_STYLES, or "auto" to let the script decide
     "higgsfield_key_id": "",         # only for the paid Higgsfield creator (console.higgsfield.ai)
     "higgsfield_key_secret": "",
+    "tiktok_client_key": "",         # only for sending videos to your TikTok drafts (developers.tiktok.com)
+    "tiktok_client_secret": "",
 }
 
 # The looks you can pick for AI pictures: key -> (name shown on the page, words given to the picture model)

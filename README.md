@@ -13,6 +13,7 @@ Free, open source (MIT) and everything runs on your own computer.
 - **Multi-part series**: plan 3-6 connected parts; each part recaps the last and teases the next, with a "PART n/N" badge.
 - Stock footage (Pixabay/Pexels) or AI pictures made locally with stable-diffusion.cpp.
 - **Agent Town** (the home screen): districts with their own crew of AI agents (scout, writer, director, editor, publisher). The What If Studio invents "What if...?" ideas and turns them into videos; the TikTok Shop Market makes sales videos for your saved products. Switch on autopilot per district, set a daily limit, or order a video by hand, and watch the agents work on a live map. Each district has a **Growth agent** for its own TikTok account: it schedules each video at your best posting times, writes a pinned comment that gets replies, orders a follow-up when a video does far better than usual, and steers the scout toward what your audience likes (from the view and follower numbers you add).
+- **Send to TikTok drafts**: connect each district to its own TikTok account (official TikTok API, free; set up your TikTok app once in Settings). At each video's posting time the Publisher agent sends it to your TikTok drafts; you get a notification, paste the caption and tap Post.
 - **AI creator (UGC) hooks**: the first scene shows a creator talking to the camera. *Free creator* makes your creator photo talk along with the voice, on your own computer. *Higgsfield creator* (optional, paid) turns the photo into a real AI video of the person holding the product and saying the hook, with lip-sync (Kling 2.6 through the Higgsfield API, key in Settings). Switch it per Agent Town district or on the TikTok Shop tab.
 - **TikTok Shop mode**: add a product (name, features, price, photos) and get 1, 3 or 6 sales videos in one click, each in a different style (3 reasons, problem then fix, viral find, old vs new, demo, gift idea). The script only uses the features you enter, product photos appear in the hook and ending, and each video comes with a caption and hashtags ready to paste.
 - 30-90 second videos, subscribe / follow / both intro buttons, resume after a failure, auto-update, dark theme.
@@ -37,6 +38,7 @@ It keeps itself up to date **while it's open**: every 2 minutes it checks GitHub
 | `ui.py` | The whole web page (HTML/CSS/JS) |
 | `story.py` | Story formats, tones, endings, series helpers |
 | `town.py` | Agent Town: districts, crews, orders, autopilot and daily limits |
+| `tiktok.py` | TikTok sign-in (Login Kit for Desktop, PKCE) and uploading to drafts |
 | `ugc.py` | AI creator hooks: free talking photo and the Higgsfield client |
 | `shop.py` | TikTok Shop product formats, prompt, captions, saved products |
 | `shorts_maker.py` | Script writing, voice, visuals, video building |

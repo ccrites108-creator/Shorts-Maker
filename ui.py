@@ -226,6 +226,9 @@ background-image:radial-gradient(circle,rgba(255,255,255,.5) 1px,transparent 1.5
 .chipx{font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:980px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .chipx.posted{color:#05060d;background:var(--ok);border-color:var(--ok)}
 .chipx.time{color:var(--c);border-color:color-mix(in srgb,var(--c) 50%,transparent)}
+.chipx.sent{color:#05060d;background:var(--warn);border-color:var(--warn)}
+.tt{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.tt a.ghost{padding:6px 12px;font-size:13px}.tt b{color:#fff}
 .plan .pb{padding:0 10px 10px;display:grid;gap:8px;font-size:13px}
 .plan .pin{background:rgba(255,255,255,.04);border-left:2px solid var(--c);padding:6px 9px;border-radius:6px}
 .plan .row input{width:96px;padding:6px 9px}
@@ -565,6 +568,21 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       <input id="hfsecret" type="password" autocomplete="off" placeholder="Key secret" style="flex:1;min-width:160px"></div>
       <div class="hint">Make one at <a href="https://console.higgsfield.ai" target="_blank" rel="noopener">console.higgsfield.ai</a>. Only used when a district's AI creator is set to Higgsfield, and each video then uses credits.</div>
     </div>
+    <div class="field">
+      <label for="ttkey">TikTok app (optional, to send videos to your TikTok drafts)</label>
+      <div class="row"><input id="ttkey" type="password" autocomplete="off" placeholder="Client key" style="flex:1;min-width:160px">
+      <input id="ttsecret" type="password" autocomplete="off" placeholder="Client secret" style="flex:1;min-width:160px"></div>
+      <details class="hint" style="margin-top:8px"><summary>How to get these (free, about 10 minutes)</summary>
+        <ol style="margin:8px 0 0;padding-left:20px">
+          <li>Sign in at <a href="https://developers.tiktok.com" target="_blank" rel="noopener">developers.tiktok.com</a> and click <b>Manage apps</b> &gt; <b>Connect an app</b>.</li>
+          <li>Add the products <b>Login Kit</b> (pick <b>Desktop</b>) and <b>Content Posting API</b>.</li>
+          <li>Turn on the scopes <b>user.info.basic</b> and <b>video.upload</b>.</li>
+          <li>Under Login Kit, add this redirect URI: <code id="ttredirect">http://localhost:8765/tiktok/callback/</code></li>
+          <li>Copy the <b>Client key</b> and <b>Client secret</b> here and save. Then click <b>Connect TikTok</b> in each Agent Town district.</li>
+        </ol>
+        TikTok may ask you to submit the app for review before others can use it. For your own accounts you can add them as test users in the developer portal while it's in review.
+      </details>
+    </div>
     <button class="ghost" id="save">Save settings</button>
     <span class="hint" id="saved" style="margin-left:10px"></span>
   </div>
@@ -700,6 +718,9 @@ async function loadSettings() {
   $('model').value = s.ollama_model;
   $('hfid').placeholder = s.has_hf_key ? 'Key saved. Paste a new one to replace it.' : 'Key ID';
   $('hfsecret').placeholder = s.has_hf_key ? 'Saved' : 'Key secret';
+  $('ttkey').placeholder = s.has_tiktok_app ? 'Saved. Paste a new one to replace it.' : 'Client key';
+  $('ttsecret').placeholder = s.has_tiktok_app ? 'Saved' : 'Client secret';
+  if (s.tiktok_redirect) $('ttredirect').textContent = s.tiktok_redirect;
   $('voice').innerHTML = s.voices.map(v => `<option value="${v[0]}">${v[1]}</option>`).join('');
   $('voice').value = s.voice;
   $('mode').value = (!s.has_key && !s.has_pixabay_key && s.ai_ready) ? 'ai_images' : s.visual_mode;
@@ -759,8 +780,9 @@ $('length').oninput = updateLength;
 $('save').onclick = async () => {
   await api('/api/settings', {pexels_key: $('pexels').value, pixabay_key: $('pixabay').value,
                               higgsfield_key_id: $('hfid').value, higgsfield_key_secret: $('hfsecret').value,
+                              tiktok_client_key: $('ttkey').value, tiktok_client_secret: $('ttsecret').value,
                               ollama_model: $('model').value, voice: $('voice').value});
-  $('pexels').value = ''; $('pixabay').value = ''; $('hfid').value = ''; $('hfsecret').value = '';
+  $('pexels').value = ''; $('pixabay').value = ''; $('hfid').value = ''; $('hfsecret').value = ''; $('ttkey').value = ''; $('ttsecret').value = '';
   $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500);
   loadSettings();
 };
@@ -1272,12 +1294,29 @@ function growthSet(d) {
   ugcSel.innerHTML = '<option value="off">Off</option><option value="free">Free creator</option><option value="higgsfield">Higgsfield creator (credits)</option>';
   ugcSel.onchange = () => api('/api/town/settings', {district: d.key, ugc: ugcSel.value}).then(loadTown);
   return el('div', {style: 'display:grid;gap:10px'},
+    el('div', {class: 'tt'}),
     el('div', {class: 'dset'}, el('span', {}, 'TikTok account'), acct, el('span', {}, 'posts at'), times),
     el('div', {class: 'dset'}, el('span', {}, 'AI creator hook'), ugcSel, creatorPicker(d.key)));
 }
-function planItem(v) {
+function renderTikTok(box, d, ready) {
+  const t = box.querySelector('.tt'); const key = JSON.stringify([d.tiktok, d.settings.auto_send, ready]);
+  if (t.dataset.k === key) return; t.dataset.k = key; t.innerHTML = '';
+  if (d.tiktok && d.tiktok.connected) {
+    const auto = el('input', {type: 'checkbox', style: 'width:auto'}); auto.checked = d.settings.auto_send !== false;
+    auto.onchange = () => api('/api/town/settings', {district: d.key, auto_send: auto.checked}).then(loadTown);
+    const off = miniBtn('Disconnect', async () => { await api('/api/tiktok/disconnect', {district: d.key}); loadTown(); });
+    t.append(el('span', {}, '✅ TikTok connected', d.tiktok.name ? el('b', {}, ' · ' + d.tiktok.name) : ''), off,
+      el('label', {class: 'check', style: 'margin:0'}, auto, 'Send each video to my TikTok drafts at its posting time'));
+  } else {
+    t.append(el('a', {class: 'ghost', href: '/tiktok/connect?district=' + d.key}, 'Connect TikTok'),
+      el('span', {}, ready ? 'Videos go to your TikTok drafts at their posting time; you tap Post.' : 'First add your TikTok app in Settings (steps are there).'));
+  }
+}
+function planItem(v, connected) {
   const det = el('details', {class: 'plan', 'data-name': v.name});
-  const st = v.status === 'posted' ? el('span', {class: 'chipx posted'}, 'posted') : el('span', {class: 'chipx time'}, v.post_at ? 'post ' + fmtWhen(v.post_at) : 'ready');
+  const st = v.status === 'posted' ? el('span', {class: 'chipx posted'}, 'posted')
+    : v.status === 'sent' ? el('span', {class: 'chipx sent'}, 'in your drafts')
+    : el('span', {class: 'chipx time'}, v.post_at ? 'post ' + fmtWhen(v.post_at) : 'ready');
   det.append(el('summary', {}, el('span', {title: v.title}, v.title), st));
   const views = el('input', {type: 'number', min: '0', placeholder: 'Views', 'aria-label': 'Views'});
   const fol = el('input', {type: 'number', min: '0', placeholder: 'Followers', 'aria-label': 'New followers'});
@@ -1289,9 +1328,14 @@ function planItem(v) {
   const copy = miniBtn('Copy', () => navigator.clipboard.writeText(v.pinned || ''));
   const posted = miniBtn(v.status === 'posted' ? 'Mark not posted' : 'Mark posted', async () => {
     await api('/api/town/stats', {name: v.name, posted: v.status !== 'posted'}); loadTown(); });
+  const capCopy = miniBtn('Copy caption', () => navigator.clipboard.writeText(v.caption || v.title));
+  const send = connected && v.status === 'ready' ? miniBtn('Send to TikTok drafts now', async () => {
+    const r = await api('/api/tiktok/send', {name: v.name}); if (r.error) setError(r.error); else { setError(''); loadTown(); } }) : '';
   det.append(el('div', {class: 'pb'},
+    v.status === 'sent' ? el('div', {class: 'pin'}, 'In your TikTok drafts. Open TikTok, tap the notification, paste the caption and post. TikTok deletes drafts after about a day.') : '',
+    v.send_error ? el('div', {class: 'pin', style: 'border-color:var(--bad)'}, 'Last try to send failed: ' + v.send_error) : '',
     v.pinned ? el('div', {class: 'pin'}, el('b', {}, 'Pinned comment: '), v.pinned, ' ', copy) : '',
-    el('div', {class: 'row'}, watch, posted),
+    el('div', {class: 'row'}, watch, capCopy, send, posted),
     el('div', {class: 'row'}, views, fol, save),
     el('div', {class: 'hint', style: 'margin:0'}, 'Add the numbers from TikTok a day or two after posting. The growth agent orders a follow-up for hits and steers the scout toward what works.')));
   return det;
@@ -1338,12 +1382,13 @@ async function loadTown() {
       const open = new Set([...m.querySelectorAll('details[open]')].map(x => x.dataset.name));
       m.innerHTML = '';
       if (!d.made.length) m.append(el('div', {class: 'hint', style: 'margin:0'}, 'No videos yet.'));
-      d.made.forEach(v => { const it = planItem(v); if (open.has(v.name)) it.open = true; m.append(it); });
+      d.made.forEach(v => { const it = planItem(v, d.tiktok && d.tiktok.connected); if (open.has(v.name)) it.open = true; m.append(it); });
     }
     box.querySelector('.handle').textContent = d.settings.account || 'Set this district\'s TikTok account below';
     box.querySelector('.fol').textContent = num(d.followers); box.querySelector('.vws').textContent = num(d.views);
     const acct = box.querySelector('.acct'); if (document.activeElement !== acct) acct.value = d.settings.account || '';
     const times = box.querySelector('.times'); if (document.activeElement !== times) times.value = d.settings.post_times || '';
+    renderTikTok(box, d, t.tiktok_ready);
     const us = box.querySelector('.ugcsel'); if (document.activeElement !== us) us.value = d.settings.ugc || 'off';
     if (d.key === 'shop') {
       const sel = box.querySelector('.prodsel'), fmt = box.querySelector('.fmtsel');
