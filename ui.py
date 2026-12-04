@@ -591,7 +591,13 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       <input id="pexels" type="password" autocomplete="off" placeholder="Paste your key here">
       <div class="hint">Pexels has paused new keys. If you already have one, it works here too.</div>
     </div>
-    <div class="field"><label for="voice">Voice</label><select id="voice"></select></div>
+    <div class="field"><label for="voice">Voice</label>
+      <div class="row"><select id="voice" style="flex:1;min-width:220px"></select>
+        <select id="vspeed" aria-label="Voice speed" style="width:auto"></select>
+        <button class="ghost" id="vplay" type="button">▶ Play sample</button></div>
+      <div class="hint" id="vhint">Andrew, Ava and Brian sound the most calm and natural. "Calm" speed reads a little slower.</div>
+      <audio id="vaudio" hidden></audio>
+    </div>
     <div class="field">
       <label for="model">Script model (Ollama)</label>
       <input id="model" placeholder="llama3.2">
@@ -759,6 +765,8 @@ async function loadSettings() {
   if (s.tiktok_redirect) $('ttredirect').textContent = s.tiktok_redirect;
   $('voice').innerHTML = s.voices.map(v => `<option value="${v[0]}">${v[1]}</option>`).join('');
   $('voice').value = s.voice;
+  $('vspeed').innerHTML = (s.voice_speeds || []).map(v => `<option value="${v[0]}">${v[1]}</option>`).join('');
+  $('vspeed').value = s.voice_speed || 'calm';
   $('mode').value = (!s.has_key && !s.has_pixabay_key && s.ai_ready) ? 'ai_images' : s.visual_mode;
   $('quality').value = s.ai_image_quality;
   $('aimem').value = s.ai_memory || 'auto';
@@ -799,6 +807,21 @@ function updateMode() {
 }
 $('mode').onchange = updateMode;
 $('smode').onchange = () => { $('mode').value = $('smode').value; updateMode(); };
+let voicePicked = false;
+const saveVoice = () => api('/api/settings', {voice: $('voice').value, voice_picked: true, voice_speed: $('vspeed').value})
+  .then(() => { $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500); });
+$('voice').onchange = () => { voicePicked = true; saveVoice(); };
+$('vspeed').onchange = () => { voicePicked = true; saveVoice(); };
+$('vplay').onclick = async () => {
+  const a = $('vaudio'), b = $('vplay');
+  b.disabled = true; b.textContent = 'Loading...';
+  try {
+    const r = await fetch(`/api/voice/preview?voice=${encodeURIComponent($('voice').value)}&speed=${encodeURIComponent($('vspeed').value)}`);
+    if (!r.ok) { const j = await r.json().catch(() => ({})); setError(j.error || 'The sample did not load.'); return; }
+    a.src = URL.createObjectURL(await r.blob()); await a.play(); setError('');
+  } catch (e) { setError('The sample did not play.'); }
+  finally { b.disabled = false; b.textContent = '▶ Play sample'; }
+};
 $('aimem').onchange = () => api('/api/settings', {ai_memory: $('aimem').value}).then(() => { $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500); });
 $('squality').onchange = () => { $('quality').value = $('squality').value; syncSegs(); };
 $('simgstyle').onchange = () => { $('imgstyle').value = $('simgstyle').value; };
@@ -820,7 +843,8 @@ $('save').onclick = async () => {
   await api('/api/settings', {pexels_key: $('pexels').value, pixabay_key: $('pixabay').value,
                               higgsfield_key_id: $('hfid').value, higgsfield_key_secret: $('hfsecret').value,
                               tiktok_client_key: $('ttkey').value, tiktok_client_secret: $('ttsecret').value,
-                              ollama_model: $('model').value, voice: $('voice').value});
+                              ollama_model: $('model').value, voice: $('voice').value, voice_picked: voicePicked,
+                              voice_speed: $('vspeed').value});
   $('pexels').value = ''; $('pixabay').value = ''; $('hfid').value = ''; $('hfsecret').value = ''; $('ttkey').value = ''; $('ttsecret').value = '';
   $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500);
   loadSettings();

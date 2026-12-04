@@ -79,6 +79,7 @@ DEFAULT_FORMAT = "explainer"
 # (display name, how to write it, speaking speed for the voice)
 
 TONES = {
+    "calm": ("Calm", "calm, warm, soothing narrator who speaks gently and clearly, like a relaxing nature documentary", "+0%"),
     "documentary": ("Documentary", "calm, authoritative documentary narrator who sounds sure of every fact", "+0%"),
     "mysterious": ("Mysterious", "hushed, mysterious storyteller who lets pauses and short sentences build tension", "-6%"),
     "energetic": ("Energetic", "fast, excited host who makes everything sound amazing, with punchy sentences", "+8%"),

@@ -40,16 +40,22 @@ FAKE_AUDIO = bool(os.environ.get("SHORTS_FAKE_AUDIO"))  # for testing only
 JOBS = {}
 LOCK = threading.Lock()
 
-VOICES = [
-    ("en-US-GuyNeural", "Guy (US, male)"),
-    ("en-US-AndrewNeural", "Andrew (US, male)"),
-    ("en-US-DavisNeural", "Davis (US, male, deep)"),
-    ("en-US-JennyNeural", "Jenny (US, female)"),
-    ("en-US-AriaNeural", "Aria (US, female)"),
-    ("en-US-EmmaNeural", "Emma (US, female)"),
-    ("en-GB-RyanNeural", "Ryan (UK, male)"),
-    ("en-GB-SoniaNeural", "Sonia (UK, female)"),
+VOICES = [   # Microsoft's free neural voices. The calm, natural ones come first.
+    ("en-US-AndrewNeural", "Andrew (US, male) · warm and calm"),
+    ("en-US-AvaNeural", "Ava (US, female) · soft and natural"),
+    ("en-US-BrianNeural", "Brian (US, male) · relaxed and friendly"),
+    ("en-US-EmmaNeural", "Emma (US, female) · gentle and clear"),
+    ("en-US-ChristopherNeural", "Christopher (US, male) · steady and deep"),
+    ("en-GB-SoniaNeural", "Sonia (UK, female) · calm"),
+    ("en-GB-RyanNeural", "Ryan (UK, male) · calm"),
+    ("en-US-GuyNeural", "Guy (US, male) · upbeat"),
+    ("en-US-DavisNeural", "Davis (US, male) · deep"),
+    ("en-US-JennyNeural", "Jenny (US, female) · bright"),
+    ("en-US-AriaNeural", "Aria (US, female) · bright"),
 ]
+VOICE_KEYS = {v[0] for v in VOICES}
+VOICE_SAMPLE = ("What if you could hear the ocean from anywhere on Earth? Take a slow breath, "
+                "and let's find out together.")
 
 BUSY = "Something is already running (maybe an agent in Agent Town). Please wait for it to finish, or pause autopilot in the Town."
 
@@ -736,7 +742,8 @@ class Handler(BaseHTTPRequestHandler):
                             "ollama_model": s["ollama_model"], "version": sm.__version__,
                             "voice": s["voice"], "voices": VOICES, "ai_ready": ai.ai_ready(),
                             "visual_mode": s["visual_mode"], "ai_image_quality": s["ai_image_quality"],
-                            "ai_memory": s.get("ai_memory", "auto"), "ai_low_remembered": ai.low_memory_remembered(),
+                            "ai_memory": s.get("ai_memory", "auto"), "voice_speed": s.get("voice_speed", "calm"),
+                            "voice_speeds": [[k, v[0]] for k, v in sm.VOICE_SPEEDS.items()], "ai_low_remembered": ai.low_memory_remembered(),
                             "video_seconds": sm.clamp_seconds(s["video_seconds"]),
                             "image_style": s["image_style"], "intro_button": s["intro_button"],
                             "story_format": s["story_format"], "story_tone": s["story_tone"],
@@ -783,6 +790,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"items": storylib.load_series(sm.SETTINGS_DIR)})
         elif url.path == "/api/unfinished":
             self.send_json({"items": sm.list_unfinished()[:3]})
+        elif url.path == "/api/voice/preview":
+            q = parse_qs(url.query)
+            voice = (q.get("voice") or [""])[0]
+            speed = (q.get("speed") or ["calm"])[0]
+            if voice not in VOICE_KEYS or speed not in sm.VOICE_SPEEDS:
+                return self.send_json({"error": "Unknown voice."}, 400)
+            folder = os.path.join(sm.SETTINGS_DIR, "voice_samples")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"{voice}_{speed}.mp3")
+            if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                try:
+                    sm.online_voice(VOICE_SAMPLE, voice, path, sm.voice_rate("+0%", speed))
+                except Exception as err:
+                    if os.path.exists(path):
+                        os.remove(path)
+                    return self.send_json({"error": f"Couldn't reach Microsoft's voice service for a sample ({err})."}, 502)
+            self.send_file(path, "audio/mpeg")
         elif url.path == "/api/videos":
             self.send_json(list_videos())
         elif url.path == "/api/videos/folder":
@@ -1136,6 +1160,10 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("ollama_model", "voice", "ai_image_quality", "visual_mode", "image_style"):
             if str(body.get(k, "")).strip():
                 updates[k] = body[k]
+        if body.get("voice_speed") in sm.VOICE_SPEEDS:
+            updates["voice_speed"] = body["voice_speed"]
+        if body.get("voice") in VOICE_KEYS and body.get("voice_picked"):
+            updates["voice_picked"] = True
         if body.get("ai_memory") in ai.MEMORY_MODES:
             updates["ai_memory"] = body["ai_memory"]
             if body["ai_memory"] == "auto":   # back to normal: forget an earlier automatic switch

@@ -84,7 +84,9 @@ DEFAULT_SETTINGS = {
     "pixabay_key": "",
     "ollama_model": "llama3.2",
     "ollama_url": "http://localhost:11434",
-    "voice": "en-US-GuyNeural",
+    "voice": "en-US-AndrewNeural",
+    "voice_speed": "calm",           # see VOICE_SPEEDS
+    "voice_picked": False,           # True once you choose a voice yourself
     "visual_mode": "stock",          # "stock" (Pexels) or "ai_images" (made on your computer)
     "story_format": "explainer",
     "story_tone": "documentary",
@@ -148,6 +150,22 @@ def _migrate_old_settings():
             pass
 
 
+VOICE_SPEEDS = {"calm": ("Calm (a little slower)", -8), "relaxed": ("Relaxed", -4), "normal": ("Normal", 0),
+                "quick": ("Quick", 6)}
+OLD_DEFAULT_VOICE = "en-US-GuyNeural"
+
+
+def voice_rate(base_rate, speed):
+    """Combine the story tone's rate (like '+3%') with the voice speed setting."""
+    try:
+        pct = int(str(base_rate).replace("%", "") or 0)
+    except ValueError:
+        pct = 0
+    pct += VOICE_SPEEDS.get(speed, VOICE_SPEEDS["calm"])[1]
+    pct = max(-30, min(30, pct))
+    return f"{pct:+d}%"
+
+
 def load_settings():
     s = dict(DEFAULT_SETTINGS)
     for key, env in (("pexels_key", "PEXELS_API_KEY"), ("pixabay_key", "PIXABAY_API_KEY"),
@@ -162,6 +180,8 @@ def load_settings():
         s.update({k: v for k, v in saved.items() if k in DEFAULT_SETTINGS and v})
     except (OSError, ValueError):
         pass
+    if s.get("voice") == OLD_DEFAULT_VOICE and not s.get("voice_picked"):
+        s["voice"] = DEFAULT_SETTINGS["voice"]   # the old default sounded rushed: move to the calmer one
     return s
 
 
@@ -1486,7 +1506,8 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
             if marks is None:
                 say(base, f"Scene {i + 1} of {len(scenes)}: recording the voice...")
                 marks = make_voice(scene["narration"], settings["voice"], audio, fake=fake_audio,
-                                   rate=storylib.speech_rate(story), warnings=warnings)
+                                   rate=voice_rate(storylib.speech_rate(story), settings.get("voice_speed")),
+                                   warnings=warnings)
                 _write_json(marks_file, marks)
             duration = audio_seconds(audio) + 0.25
 
