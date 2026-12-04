@@ -1410,13 +1410,31 @@ function planItem(v, connected) {
   const capCopy = miniBtn('Copy caption', () => navigator.clipboard.writeText(v.caption || v.title));
   const send = connected && v.status === 'ready' ? miniBtn('Send to TikTok drafts now', async () => {
     const r = await api('/api/tiktok/send', {name: v.name}); if (r.error) setError(r.error); else { setError(''); loadTown(); } }) : '';
+  const delRow = el('div', {class: 'row'});
+  const delIdle = () => { delRow.innerHTML = ''; const b = miniBtn('Delete…', delAsk, false, 'Delete ' + v.title); delRow.append(b); };
+  const delDo = async file => {
+    if (file && current && current.name === v.name) { $('phone').classList.remove('has'); $('phone').innerHTML = 'Your video will appear here'; $('meta').hidden = true; current = null; await new Promise(r => setTimeout(r, 300)); }
+    const r = await api('/api/town/delete_video', {name: v.name, file});
+    if (document.activeElement) document.activeElement.blur();   // let the list redraw without it
+    if (r.error) setError(r.error); else { setError(''); det.remove(); loadTown(); }
+  };
+  const delAsk = () => {
+    delRow.innerHTML = '';
+    const gone = miniBtn('Delete video', () => delDo(true)); gone.classList.add('danger');
+    delRow.append(el('span', {class: 'hint', style: 'margin:0;flex-basis:100%'},
+      v.status === 'sent' ? 'It stays in your TikTok drafts; delete it there too if you want.' : 'Delete the video for good, or just take it off the posting plan and keep it in the Library?'),
+      gone, miniBtn('Only remove from plan', () => delDo(false)), miniBtn('Keep', delIdle));
+    gone.focus();   // keeps the town from redrawing this list while you decide
+  };
+  delIdle();
   det.append(el('div', {class: 'pb'},
     v.status === 'sent' ? el('div', {class: 'pin'}, 'In your TikTok drafts. Open TikTok, tap the notification, paste the caption and post. TikTok deletes drafts after about a day.') : '',
     v.send_error ? el('div', {class: 'pin', style: 'border-color:var(--bad)'}, 'Last try to send failed: ' + v.send_error) : '',
     v.pinned ? el('div', {class: 'pin'}, el('b', {}, 'Pinned comment: '), v.pinned, ' ', copy) : '',
     el('div', {class: 'row'}, watch, capCopy, send, posted),
     el('div', {class: 'row'}, views, fol, save),
-    el('div', {class: 'hint', style: 'margin:0'}, 'Add the numbers from TikTok a day or two after posting. The growth agent orders a follow-up for hits and steers the scout toward what works.')));
+    el('div', {class: 'hint', style: 'margin:0'}, 'Add the numbers from TikTok a day or two after posting. The growth agent orders a follow-up for hits and steers the scout toward what works.'),
+    delRow));
   return det;
 }
 function placeAgents(box, d) {

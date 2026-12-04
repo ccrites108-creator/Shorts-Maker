@@ -328,6 +328,16 @@ class Town:
     def find_made(self, name):
         return next((m for m in self.data["made"] if m["name"] == name), None)
 
+    def remove_made(self, name):
+        """Take a finished video off the posting plan. True if it was there."""
+        with self.lock:
+            before = len(self.data["made"])
+            self.data["made"] = [m for m in self.data["made"] if m["name"] != name]
+            if len(self.data["made"]) == before:
+                return False
+            self.save()
+        return True
+
     def set_stats(self, name, views=None, followers=None, posted=None):
         with self.lock:
             m = self.find_made(name)
