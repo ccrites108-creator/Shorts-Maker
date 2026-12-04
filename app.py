@@ -22,7 +22,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+import base64
+import io
+
 import ai_images as ai
+import shop as shoplib
 import shorts_maker as sm
 import story as storylib
 from ui import PAGE
@@ -160,6 +164,74 @@ def run_series_plan(job_id, topic, parts, fmt, tone, bible):
         storylib.save_series(sm.SETTINGS_DIR, items[:30])
         job.update(state="done", pct=100, message="Series planned.", result={"series": series, "note": note})
     guarded(job, work)
+
+
+def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style):
+    """TikTok Shop: make one video per format for the same product, one after the other."""
+    job = JOBS[job_id]
+    total = len(formats)
+
+    def work():
+        made, problems = [], []
+        for n, fmt in enumerate(formats):
+            name = shoplib.SHOP_FORMATS[fmt]["name"]
+            prefix = f"Video {n + 1} of {total} ({name}): " if total > 1 else ""
+
+            def progress(pct, msg, n=n, prefix=prefix):
+                if pct is not None:
+                    job["pct"] = int((n * 100 + pct) / total)
+                job["message"] = prefix + msg
+            story = storylib.normalize({"shop": {"format": fmt, "cta": cta, "product": product}})
+            try:
+                result = sm.make_video(product["name"], "", "ollama", progress, fake_audio=FAKE_AUDIO, visual_mode=mode,
+                                       steps=lambda items: job.update(steps=items), seconds=seconds,
+                                       image_style=image_style, story=story)
+            except sm.PipelineError as err:
+                if total == 1:
+                    raise
+                problems.append(f"{name}: {err}")
+                continue
+            made.append({"name": result["name"], "title": result["title"], "description": result["description"]})
+            job["made"] = list(made)
+        if not made:
+            raise sm.PipelineError("None of the videos could be made.\n\n" + "\n".join(problems))
+        last = made[-1]
+        job.update(state="done", pct=100, message=f"Done! Made {len(made)} video(s).", result={
+            "name": last["name"], "title": last["title"], "description": last["description"],
+            "videos": made, "warnings": problems})
+    guarded(job, work)
+
+
+def save_photos(product, images):
+    """Store the photos the page sent (data: URLs) as clean JPEGs. Replaces the product's old photos."""
+    from PIL import Image
+    folder = shoplib.photo_dir(sm.SETTINGS_DIR, product["id"])
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):
+        if old.endswith(".jpg"):
+            os.remove(os.path.join(folder, old))
+    names = []
+    for raw in images[:shoplib.MAX_PHOTOS]:
+        if not isinstance(raw, str) or "," not in raw:
+            continue
+        try:
+            img = Image.open(io.BytesIO(base64.b64decode(raw.split(",", 1)[1], validate=False)))
+            img = img.convert("RGB")
+            img.thumbnail((2000, 2000))
+        except Exception:
+            continue
+        name = f"{len(names) + 1}.jpg"
+        img.save(os.path.join(folder, name), quality=90)
+        names.append(name)
+    product["photos"] = names
+    return product
+
+
+def shop_products():
+    items = shoplib.load_products(sm.SETTINGS_DIR)
+    for p in items:
+        p["photo_urls"] = [f"/shop-photo/{p['id']}/{n}" for n in p["photos"]]
+    return items
 
 
 # --------------------------------------------------------------------------- helpers
@@ -305,6 +377,19 @@ class Handler(BaseHTTPRequestHandler):
                             "image_styles": [[k, v[0]] for k, v in sm.IMAGE_STYLES.items()]})
         elif url.path == "/api/story-options":
             self.send_json(story_options())
+        elif url.path == "/api/shop/options":
+            self.send_json({"formats": [{"key": k, "name": v["name"], "tagline": v["tagline"], "beats": v["beats"]}
+                                        for k, v in shoplib.SHOP_FORMATS.items()],
+                            "ctas": [{"key": k, "name": v[0]} for k, v in shoplib.CTAS.items()]})
+        elif url.path == "/api/shop/products":
+            self.send_json({"items": shop_products()})
+        elif url.path.startswith("/shop-photo/"):
+            pid, _, name = url.path[12:].partition("/")
+            path = os.path.join(shoplib.photo_dir(sm.SETTINGS_DIR, pid), name)
+            if storylib.slug_ok(pid) and name in [f"{n}.jpg" for n in range(1, shoplib.MAX_PHOTOS + 1)] and os.path.isfile(path):
+                self.send_file(path, "image/jpeg")
+            else:
+                self.send_error(404)
         elif url.path == "/api/series":
             self.send_json({"items": storylib.load_series(sm.SETTINGS_DIR)})
         elif url.path == "/api/unfinished":
@@ -379,6 +464,13 @@ class Handler(BaseHTTPRequestHandler):
             items = [s for s in storylib.load_series(sm.SETTINGS_DIR) if s.get("id") != sid]
             storylib.save_series(sm.SETTINGS_DIR, items)
             return self.send_json({"ok": True})
+        if route == "/api/shop/save":
+            return self.post_shop_save(body)
+        if route == "/api/shop/delete":
+            shoplib.delete_product(sm.SETTINGS_DIR, str(body.get("id", "")))
+            return self.send_json({"ok": True})
+        if route == "/api/shop/generate":
+            return self.post_shop_generate(body)
         if route == "/api/reveal":
             return self.post_reveal(body)
         if route == "/api/delete":
@@ -414,6 +506,37 @@ class Handler(BaseHTTPRequestHandler):
         sm.save_settings(remember)
         self.start("video", run_job, idea, str(body.get("style", "")).strip(), mode, seconds, script,
                    None if image_style == "auto" else image_style, story)
+
+    def post_shop_save(self, body):
+        raw = body.get("product") if isinstance(body.get("product"), dict) else {}
+        old = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == raw.get("id")), None)
+        raw = dict(raw, photos=old["photos"] if old else [])
+        product = shoplib.normalize_product(raw)
+        if not product:
+            return self.send_json({"error": "Type the product's name first."}, 400)
+        if isinstance(body.get("images"), list):
+            save_photos(product, body["images"])
+        shoplib.save_product(sm.SETTINGS_DIR, product)
+        product["photo_urls"] = [f"/shop-photo/{product['id']}/{n}" for n in product["photos"]]
+        self.send_json({"product": product})
+
+    def post_shop_generate(self, body):
+        product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == body.get("product_id")), None)
+        if not product:
+            return self.send_json({"error": "Save the product first."}, 400)
+        mode = body.get("mode") if body.get("mode") in ("stock", "ai_images", "mix") else None
+        if mode in ("ai_images", "mix") and not ai.ai_ready():
+            return self.send_json({"error": "AI images aren't set up yet. Click \"Set up AI images\" first."}, 400)
+        try:
+            count = int(body.get("count", 1))
+        except (TypeError, ValueError):
+            count = 1
+        formats = shoplib.formats_for_batch(body.get("format"), count)
+        cta = body.get("cta") if body.get("cta") in shoplib.CTAS else shoplib.DEFAULT_CTA
+        seconds = sm.clamp_seconds(body.get("seconds", 30))
+        image_style = body.get("image_style") if body.get("image_style") in sm.IMAGE_STYLES else None
+        self.start("shop", run_shop_batch, product, formats, cta, mode, seconds, image_style,
+                   message=f"Making {len(formats)} video(s)...")
 
     def post_resume(self, body):
         st = sm.get_unfinished(str(body.get("key", "")))

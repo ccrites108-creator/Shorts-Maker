@@ -127,6 +127,12 @@ details>summary{cursor:pointer;font-weight:600}
 footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .grid.solo{grid-template-columns:minmax(0,760px)}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#fff}
+.prods{display:flex;gap:8px;flex-wrap:wrap}
+.prod{display:flex;align-items:center;gap:6px;background:var(--bg2);border:1px solid var(--line);border-radius:980px;padding:4px 6px 4px 12px;font-size:14px}
+.prod.on{border-color:var(--accent)}
+.prod button{background:none;border:0;color:var(--text);font:inherit;padding:2px}
 </style>
 </head>
 <body>
@@ -134,6 +140,7 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40p
   <div class="brand"><span class="logo">S</span>Shorts Maker</div>
   <nav class="tabs" role="tablist">
     <button class="tab on" data-tab="create" role="tab">Create</button>
+    <button class="tab" data-tab="shop" role="tab">TikTok Shop</button>
     <button class="tab" data-tab="series" role="tab">Series</button>
     <button class="tab" data-tab="library" role="tab">Library</button>
     <button class="tab" data-tab="settings" role="tab">Settings</button>
@@ -260,6 +267,49 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40p
     <button class="ghost needs-idle" id="addScene">+ Add scene</button>
     <div class="hint" id="projLen" style="margin:14px 0"></div>
     <button id="makeProject" class="primary needs-idle">Make video from this project</button>
+  </div>
+</section>
+
+<!-- ======================= TIKTOK SHOP ======================= -->
+<section class="panel" id="tab-shop" hidden>
+  <h1>TikTok Shop videos</h1>
+  <p class="sub">Add a product once. Get several different sales videos for it, each with a caption and hashtags ready to paste.</p>
+  <div class="card" id="prodCard" hidden>
+    <span class="lab">Your products</span>
+    <div class="prods" id="prods"></div>
+  </div>
+  <div class="card">
+    <div class="field"><label for="pname">Product name</label>
+      <input id="pname" maxlength="120" placeholder="e.g. Portable mini blender, USB rechargeable"></div>
+    <div class="field"><label for="pfeat">Features (one per line)</label>
+      <textarea id="pfeat" placeholder="Blends smoothies in 30 seconds&#10;Charges with USB-C&#10;Fits in a cup holder&#10;Rinses clean in seconds"></textarea>
+      <div class="hint">Copy these from the product listing. The script only uses what you put here, so it never makes things up.</div></div>
+    <div class="row" style="gap:12px;align-items:flex-start">
+      <div class="field" style="flex:1;min-width:160px"><label for="pprice">Price (optional)</label><input id="pprice" maxlength="40" placeholder="e.g. $24.99"></div>
+      <div class="field" style="flex:2;min-width:200px"><label for="paud">Who it's for (optional)</label><input id="paud" maxlength="160" placeholder="e.g. gym-goers and busy commuters"></div>
+    </div>
+    <div class="field"><label for="plink">Product link (optional)</label><input id="plink" maxlength="300" placeholder="Your TikTok Shop or affiliate link"></div>
+    <div class="field"><label for="pphotos">Product photos (up to 6)</label>
+      <input id="pphotos" type="file" accept="image/*" multiple>
+      <div class="hint">Shown in the hook, every other scene and the ending. Stock clips (or AI pictures) fill the rest, using your choice on the Create tab.</div>
+      <div class="thumbs" id="pthumbs"></div></div>
+    <div class="field"><span class="lab">Video style</span><div class="formats" id="shopFormats"></div><select id="shopFormat" hidden></select></div>
+    <div class="field"><span class="lab">How should it end?</span><div class="seg" id="ctaSeg" data-for="shopCta"></div><select id="shopCta" hidden></select></div>
+    <div class="field"><span class="lab">How many videos?</span>
+      <div class="seg" data-for="shopCount">
+        <button type="button" data-v="1">1<small>The style above</small></button>
+        <button type="button" data-v="3">3<small>Different styles</small></button>
+        <button type="button" data-v="6">6<small>A week of posts</small></button>
+      </div>
+      <select id="shopCount" hidden><option>1</option><option selected>3</option><option>6</option></select></div>
+    <div class="field">
+      <label for="plength">Length <span id="plengthVal" style="font-weight:600">30 seconds</span></label>
+      <input type="range" id="plength" min="30" max="60" step="5" value="30">
+      <div class="hint">Product videos work best short: 30 to 45 seconds.</div>
+    </div>
+    <button class="primary needs-idle" id="shopGo">Make my product videos</button>
+    <div id="shopDone" class="notice" hidden style="margin-top:16px"></div>
+    <div class="hint" style="margin-top:12px">When you post: turn on TikTok's <b>AI-generated content</b> label, and add the product through TikTok Shop (or turn on the paid partnership label) if you earn from it. Read every script so it matches the listing.</div>
   </div>
 </section>
 
@@ -418,6 +468,7 @@ function openTab(name) {
   document.querySelector('.grid').classList.toggle('solo', name === 'settings');
   if (name === 'library') loadVideos();
   if (name === 'series') loadSeries();
+  if (name === 'shop') loadShop();
   try { location.hash = name; } catch (e) {}
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => openTab(t.dataset.tab));
@@ -426,7 +477,8 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => openTab(t.datas
 function syncSegs() {
   document.querySelectorAll('.seg').forEach(seg => [...seg.children].forEach(
     b => b.classList.toggle('on', b.dataset.v === $(seg.dataset.for).value)));
-  document.querySelectorAll('.fcard').forEach(c => c.classList.toggle('on', c.dataset.v === $('sformat').value));
+  document.querySelectorAll('#formats .fcard').forEach(c => c.classList.toggle('on', c.dataset.v === $('sformat').value));
+  document.querySelectorAll('#shopFormats .fcard').forEach(c => c.classList.toggle('on', c.dataset.v === $('shopFormat').value));
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('.seg button');
@@ -597,6 +649,12 @@ async function poll(id) {
     }
     show(r.name, r.title, r.description);
     setError((r.warnings || []).join('\n\n'));
+    if (s.kind === 'shop') {
+      const n = (r.videos || []).length;
+      $('shopDone').hidden = false;
+      $('shopDone').textContent = n > 1 ? `Made ${n} videos. The last one is playing; find them all in Library, each with its own caption.`
+                                        : 'Your video is ready. Copy the description for the caption and hashtags.';
+    }
     loadVideos(); loadSeries();
   } else if (s.state === 'error') {
     finish();
@@ -851,13 +909,98 @@ async function makePart(s, i) {
   window.scrollTo({top: 0, behavior: 'smooth'});
 }
 
+// ------------------------------------------------------------ tiktok shop
+let shopOpts = null, shopProducts = [], shopId = null, shopImages = null;
+$('plength').oninput = () => $('plengthVal').textContent = $('plength').value + ' seconds';
+async function loadShop() {
+  if (!shopOpts) {
+    shopOpts = await api('/api/shop/options');
+    if (!shopOpts.formats) { shopOpts = null; return; }
+    $('shopFormat').innerHTML = shopOpts.formats.map(f => `<option value="${f.key}">${f.name}</option>`).join('');
+    $('shopCta').innerHTML = shopOpts.ctas.map(c => `<option value="${c.key}">${c.name}</option>`).join('');
+    $('shopFormats').innerHTML = '';
+    shopOpts.formats.forEach(f => {
+      const c = el('button', {class: 'fcard', type: 'button', 'data-v': f.key},
+        el('b', {}, f.name), el('span', {class: 't'}, f.tagline),
+        el('div', {class: 'beats'}, f.beats.map(x => el('span', {class: 'beat'}, x))));
+      c.onclick = () => { $('shopFormat').value = f.key; syncSegs(); };
+      $('shopFormats').append(c);
+    });
+    $('ctaSeg').innerHTML = '';
+    shopOpts.ctas.forEach(c => $('ctaSeg').append(el('button', {type: 'button', 'data-v': c.key}, c.name)));
+    syncSegs();
+  }
+  shopProducts = ((await api('/api/shop/products')).items) || [];
+  renderProducts();
+}
+function renderProducts() {
+  $('prodCard').hidden = !shopProducts.length;
+  $('prods').innerHTML = '';
+  shopProducts.forEach(p => {
+    const use = el('button', {type: 'button', title: 'Use this product'}, p.name.slice(0, 40));
+    use.onclick = () => fillProduct(p);
+    const del = el('button', {type: 'button', 'aria-label': 'Delete ' + p.name, title: 'Delete'}, '✕');
+    del.onclick = async () => { await api('/api/shop/delete', {id: p.id}); if (shopId === p.id) fillProduct(null); loadShop(); };
+    $('prods').append(el('span', {class: 'prod' + (p.id === shopId ? ' on' : '')}, use, del));
+  });
+}
+function fillProduct(p) {
+  shopId = p ? p.id : null; shopImages = null;
+  $('pname').value = p ? p.name : ''; $('pfeat').value = p ? p.features.join('\n') : '';
+  $('pprice').value = p ? p.price : ''; $('paud').value = p ? p.audience : ''; $('plink').value = p ? p.link : '';
+  $('pphotos').value = '';
+  $('pthumbs').innerHTML = '';
+  (p ? p.photo_urls : []).forEach(u => $('pthumbs').append(el('img', {src: u, alt: ''})));
+  renderProducts();
+}
+$('pname').oninput = () => { // a different product name means a new product, unless it's just a small edit
+  const p = shopProducts.find(x => x.id === shopId);
+  if (p && $('pname').value.trim().toLowerCase().slice(0, 6) !== p.name.toLowerCase().slice(0, 6)) { shopId = null; renderProducts(); }
+};
+function shrink(file) {
+  return new Promise(res => {
+    const r = new FileReader();
+    r.onload = () => { const img = new Image(); img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.88)); }; img.onerror = () => res(null); img.src = r.result; };
+    r.onerror = () => res(null); r.readAsDataURL(file);
+  });
+}
+$('pphotos').onchange = async () => {
+  const files = [...$('pphotos').files].slice(0, 6);
+  shopImages = (await Promise.all(files.map(shrink))).filter(Boolean);
+  $('pthumbs').innerHTML = '';
+  shopImages.forEach(u => $('pthumbs').append(el('img', {src: u, alt: ''})));
+};
+$('shopGo').onclick = async () => {
+  setError(''); $('shopDone').hidden = true;
+  const product = {id: shopId, name: $('pname').value.trim(), features: $('pfeat').value, price: $('pprice').value.trim(),
+                   audience: $('paud').value.trim(), link: $('plink').value.trim()};
+  if (!product.name) { setError("Type the product's name first."); return; }
+  const body = {product}; if (shopImages) body.images = shopImages;
+  const saved = await api('/api/shop/save', body);
+  if (saved.error) { setError(saved.error); return; }
+  shopId = saved.product.id; shopImages = null;
+  const look = lookBody();
+  const res = await api('/api/shop/generate', {product_id: shopId, format: $('shopFormat').value, cta: $('shopCta').value,
+    count: +$('shopCount').value, seconds: +$('plength').value, mode: look.mode,
+    image_style: look.image_style === 'auto' ? '' : look.image_style});
+  if (res.error) { setError(res.error); return; }
+  const n = +$('shopCount').value;
+  watch(res.id, `Making ${n} product video${n > 1 ? 's' : ''}...`, [{label: 'Write the script', state: 'active'}]);
+  waitingPhone(); loadShop();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+};
+
 // ------------------------------------------------------------ start
 (async () => {
   await loadOptions();
   await loadSettings();
   loadUnfinished(); loadVideos();
   const h = (location.hash || '').slice(1);
-  openTab(['create', 'series', 'library', 'settings'].includes(h) ? h : 'create');
+  openTab(['create', 'shop', 'series', 'library', 'settings'].includes(h) ? h : 'create');
 })();
 </script>
 </body>

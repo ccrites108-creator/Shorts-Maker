@@ -16,6 +16,8 @@ import re
 import time
 import uuid
 
+import shop as shoplib
+
 # --------------------------------------------------------------------------- story formats
 
 STORY_FORMATS = {
@@ -117,6 +119,12 @@ def normalize(raw):
         "ending": _pick(raw.get("ending"), ENDINGS, DEFAULT_ENDING),
         "bible": " ".join(str(raw.get("bible") or "").split())[:400],
     }
+    shop = shoplib.normalize(raw.get("shop"))
+    if shop:   # a TikTok Shop product video: the shop settings decide the script, not the story format
+        story["shop"] = shop
+        if raw.get("tone") not in TONES:
+            story["tone"] = "friendly"
+        return story
     try:
         part, parts = int(raw.get("part") or 0), int(raw.get("parts") or 0)
     except (TypeError, ValueError):
@@ -146,6 +154,11 @@ def story_block(story):
     """The extra instructions that go into the script prompt."""
     if not story:
         return ""
+    if story.get("shop"):
+        shop = story["shop"]
+        return (f"This is a TikTok Shop video for: {shop['product']['name']}\n" + shoplib.product_facts(shop["product"]) +
+                "Only use those product facts. Never invent numbers, reviews, discounts or health claims, and never "
+                "pretend the narrator personally bought or used it.\n")
     fmt = STORY_FORMATS[story["format"]]
     lines = [
         f"Story format: {fmt['name']}. {fmt['guide']}",
