@@ -117,6 +117,15 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .vcard .t{padding:10px 10px 4px;font-size:13px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .vcard .w{padding:0 10px;font-size:12px;color:var(--muted)}
 .vcard .d{padding:8px 10px 10px;display:flex;gap:6px}
+.vcard .tags{padding:8px 10px 0;display:flex;gap:4px;flex-wrap:wrap}
+.vtag{font-size:11px;font-weight:600;border-radius:980px;padding:2px 8px;border:1px solid var(--line);color:var(--muted);background:var(--card2)}
+.vtag.whatif{color:#c9b8ff;border-color:rgba(139,108,255,.5)}
+.vtag.shop{color:#7ff0d9;border-color:rgba(60,220,190,.5)}
+.vtag.posted{color:#16060a;background:var(--good,#4ade80);border-color:transparent}
+.vtag.sent{color:#ffd88a;border-color:rgba(255,200,90,.5)}
+.libtop{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:6px}
+.libfilter button{flex:0 0 auto;min-width:0;padding:7px 12px;font-size:13px}
+#libFolder{margin:0 0 14px;overflow-wrap:anywhere}
 .series{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px;background:var(--bg2)}
 .part{display:grid;grid-template-columns:34px 1fr auto;gap:10px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
 .part .n{width:30px;height:30px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-weight:700;font-size:13px}
@@ -537,8 +546,15 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
 <!-- ======================= LIBRARY ======================= -->
 <section class="panel" id="tab-library" hidden>
   <h1>Your videos</h1>
-  <p class="sub">Click a video to watch it and get it ready to post.</p>
-  <div class="card"><div class="vgrid" id="videos"><div class="hint">Nothing yet.</div></div></div>
+  <p class="sub">Every finished video lands here on its own: from both agent districts, Create, TikTok Shop and Series. Click one to watch it and get it ready to post.</p>
+  <div class="card">
+    <div class="libtop">
+      <div class="seg libfilter" id="libFilter"></div>
+      <button class="ghost" id="openFolder" type="button">Open videos folder</button>
+    </div>
+    <div class="hint" id="libFolder"></div>
+    <div class="vgrid" id="videos"><div class="hint">Nothing yet.</div></div>
+  </div>
 </section>
 
 <!-- ======================= SETTINGS ======================= -->
@@ -663,7 +679,7 @@ function openTab(name) {
   document.querySelector('.grid').classList.toggle('wide', name === 'town');
   clearInterval(townTimer); townTimer = null;
   if (name === 'town') { loadTown(); townTimer = setInterval(loadTown, 2000); }
-  if (name === 'library') loadVideos();
+  if (name === 'library') { loadVideos(); townTimer = setInterval(() => loadVideos(true), 5000); }
   if (name === 'series') loadSeries();
   if (name === 'shop') loadShop();
   try { location.hash = name; } catch (e) {}
@@ -1029,23 +1045,53 @@ async function removeVideo(name) {
   if (res.error) setError(res.error);
   loadVideos();
 }
-async function loadVideos() {
+let libFilter = 'all', libItems = [], libSig = '';
+const LIB_FILTERS = [['all', 'All'], ['whatif', 'What If agents'], ['shop', 'Shop agents'], ['mine', 'Made by you']];
+const STATUS = {ready: 'Waiting to post', sent: 'In TikTok drafts', posted: 'Posted'};
+function renderLibFilter() {
+  const box = $('libFilter'); box.innerHTML = '';
+  LIB_FILTERS.forEach(([k, label]) => {
+    const n = k === 'all' ? libItems.length : libItems.filter(it => k === 'mine' ? !['whatif', 'shop'].includes(it.source) : it.source === k).length;
+    const b = el('button', {type: 'button', class: libFilter === k ? 'on' : ''}, `${label} (${n})`);
+    b.onclick = () => { libFilter = k; renderLibFilter(); renderVideos(); };
+    box.append(b);
+  });
+}
+async function loadVideos(quiet) {
   const items = await api('/api/videos');
+  if (!Array.isArray(items)) return;
+  const sig = items.map(it => it.name + (it.status || '')).join('|');
+  if (quiet && sig === libSig) return;   // nothing new: don't reset the thumbnails
+  libSig = sig; libItems = items;
+  renderLibFilter(); renderVideos();
+  if (!$('libFolder').textContent) {
+    const f = await api('/api/videos/folder');
+    if (f.folder) $('libFolder').textContent = 'Saved on this computer in: ' + f.folder;
+  }
+}
+function renderVideos() {
+  const items = libItems.filter(it => libFilter === 'all' ? true : libFilter === 'mine' ? !['whatif', 'shop'].includes(it.source) : it.source === libFilter);
   const box = $('videos'); box.innerHTML = '';
-  if (!Array.isArray(items) || !items.length) { box.append(el('div', {class: 'hint'}, 'Nothing yet.')); return; }
+  if (!items.length) { box.append(el('div', {class: 'hint'}, libItems.length ? 'No videos from here yet.' : 'Nothing yet. Finished videos show up here by themselves.')); return; }
   items.forEach(it => {
     const v = el('video', {muted: '', preload: 'metadata', playsinline: '', tabindex: '-1'});
     v.muted = true; v.src = '/video/' + encodeURIComponent(it.name) + '#t=0.6';
     const th = el('div', {class: 'th', role: 'button', tabindex: '0', 'aria-label': 'Play ' + it.title}, v);
     th.onclick = () => show(it.name, it.title, it.desc || '');
     th.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); th.onclick(); } };
+    const tags = el('div', {class: 'tags'}, el('span', {class: 'vtag ' + it.source}, it.source_name || 'Video'));
+    if (it.status) tags.append(el('span', {class: 'vtag ' + it.status}, it.status === 'ready' && it.post_at ? 'Post ' + it.post_at : STATUS[it.status] || it.status));
     const del = el('div', {class: 'd'});
     const idle = () => { del.innerHTML = ''; del.append(miniBtn('Delete…', ask, false, 'Delete video')); };
     const ask = () => { del.innerHTML = ''; del.append(miniBtn('Delete', () => removeVideo(it.name)), miniBtn('Keep', idle)); del.firstChild.classList.add('danger'); };
     idle();
-    box.append(el('div', {class: 'vcard'}, th, el('div', {class: 't'}, it.title), el('div', {class: 'w'}, it.when || ''), del));
+    box.append(el('div', {class: 'vcard'}, th, tags, el('div', {class: 't'}, it.title), el('div', {class: 'w'}, it.when || ''), del));
   });
 }
+$('openFolder').onclick = async () => {
+  const res = await api('/api/reveal', {});
+  if (res.error) setError(res.error);
+};
 $('reveal').onclick = async () => {
   if (!current) return;
   const res = await api('/api/reveal', {name: current.name});

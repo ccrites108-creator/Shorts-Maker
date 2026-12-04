@@ -571,15 +571,27 @@ def town_loop():
 
 # --------------------------------------------------------------------------- helpers
 
+SOURCES = {"whatif": "What If agents", "shop": "Shop agents", "series": "Series", "shop_tab": "TikTok Shop tab",
+           "create": "Create tab"}
+
+
 def list_videos():
+    """Every finished video in the output folder, newest first, with where it came from and its posting status."""
+    town_made = {m["name"]: m for m in TOWN.data.get("made", [])} if TOWN else {}
+    series_parts = set()
+    for s in storylib.load_series(sm.SETTINGS_DIR):
+        for part in s.get("parts", []) if isinstance(s, dict) else []:
+            if isinstance(part, dict) and part.get("video"):
+                series_parts.add(part["video"])
     items = []
     if os.path.isdir(sm.OUTPUT_DIR):
         for f in sorted(os.listdir(sm.OUTPUT_DIR), reverse=True):
             if f.endswith(".mp4"):
-                title, desc = f[:-4], ""
+                title, desc, notes = f[:-4], "", ""
                 try:
                     with open(os.path.join(sm.OUTPUT_DIR, f[:-4] + ".txt"), encoding="utf-8") as t:
-                        parts = t.read().split("\n\n")
+                        notes = t.read()
+                    parts = notes.split("\n\n")
                     title = parts[0].strip() or title
                     desc = parts[1].strip() if len(parts) > 1 and not parts[1].startswith("---") else ""
                 except OSError:
@@ -589,8 +601,23 @@ def list_videos():
                     when = time.strftime("%b %d, %I:%M %p", time.strptime(f[:15], "%Y%m%d-%H%M%S"))
                 except ValueError:
                     pass
-                items.append({"name": f, "title": title, "when": when, "desc": desc})
-    return items[:60]
+                made = town_made.get(f)
+                if made:
+                    source = made.get("district") if made.get("district") in ("whatif", "shop") else "whatif"
+                elif f in series_parts:
+                    source = "series"
+                elif "--- product ---" in notes:
+                    source = "shop_tab"
+                else:
+                    source = "create"
+                item = {"name": f, "title": title, "when": when, "desc": desc, "source": source,
+                        "source_name": SOURCES[source]}
+                if made:
+                    item["status"] = made.get("status") or "ready"
+                    if made.get("post_at") and item["status"] == "ready":
+                        item["post_at"] = time.strftime("%a %I:%M %p", time.localtime(made["post_at"])).replace(" 0", " ")
+                items.append(item)
+    return items[:300]
 
 
 def story_options():
@@ -757,6 +784,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"items": sm.list_unfinished()[:3]})
         elif url.path == "/api/videos":
             self.send_json(list_videos())
+        elif url.path == "/api/videos/folder":
+            self.send_json({"folder": os.path.abspath(sm.OUTPUT_DIR)})
         elif url.path.startswith("/video/"):
             name = os.path.basename(unquote(url.path[7:]))
             path = os.path.join(sm.OUTPUT_DIR, name)
@@ -1046,6 +1075,15 @@ class Handler(BaseHTTPRequestHandler):
     def post_reveal(self, body):
         name = os.path.basename(str(body.get("name", "")))
         path = os.path.join(sm.OUTPUT_DIR, name)
+        if not name:   # just open the videos folder
+            os.makedirs(sm.OUTPUT_DIR, exist_ok=True)
+            folder = os.path.abspath(sm.OUTPUT_DIR)
+            try:
+                opener = "explorer" if sys.platform == "win32" else "open" if sys.platform == "darwin" else "xdg-open"
+                subprocess.Popen([opener, os.path.normpath(folder)])
+            except OSError as err:
+                return self.send_json({"error": f"Couldn't open the folder ({err}). Your videos are in: {folder}"}, 500)
+            return self.send_json({"ok": True})
         if not name.endswith(".mp4") or not os.path.isfile(path):
             return self.send_json({"error": "That video wasn't found."}, 404)
         try:  # show the file in File Explorer / Finder so it can be dragged onto an upload page
