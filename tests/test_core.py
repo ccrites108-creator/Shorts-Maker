@@ -399,5 +399,27 @@ class PlanDeleteTests(unittest.TestCase):
         self.assertFalse(t.remove_made("a.mp4"))
         self.assertEqual([m["name"] for m in town.Town(d).data["made"]], ["b.mp4"])   # saved
 
+
+class CalmVoiceTests(unittest.TestCase):
+    def test_voice_rate_combines_tone_and_speed(self):
+        self.assertEqual(sm.voice_rate("+3%", "calm"), "-5%")
+        self.assertEqual(sm.voice_rate("+0%", "normal"), "+0%")
+        self.assertEqual(sm.voice_rate("-6%", "relaxed"), "-10%")
+        self.assertEqual(sm.voice_rate("bad", "nope"), "-8%")
+
+    def test_old_default_voice_moves_to_calm_one(self):
+        import json as _json
+        old = sm.SETTINGS_FILE
+        sm.SETTINGS_FILE = os.path.join(tempfile.mkdtemp(), "settings.json")
+        try:
+            with open(sm.SETTINGS_FILE, "w") as f:
+                _json.dump({"voice": "en-US-GuyNeural"}, f)
+            self.assertEqual(sm.load_settings()["voice"], "en-US-AndrewNeural")
+            with open(sm.SETTINGS_FILE, "w") as f:
+                _json.dump({"voice": "en-US-GuyNeural", "voice_picked": True}, f)
+            self.assertEqual(sm.load_settings()["voice"], "en-US-GuyNeural")   # your own choice is kept
+        finally:
+            sm.SETTINGS_FILE = old
+
 if __name__ == "__main__":
     unittest.main()
