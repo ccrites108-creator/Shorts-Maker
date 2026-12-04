@@ -32,6 +32,7 @@ import story as storylib
 import town as townlib
 import updater
 import ugc as ugclib
+import tiktok as tiktoklib
 from ui import PAGE
 
 PORT = int(os.environ.get("SHORTS_PORT", "8765"))
@@ -444,8 +445,71 @@ def growth_follow_ups(district):
         TOWN.log(district, "grower", f"\"{m['title']}\" is a hit ({m['stats']['views']:,} views). Ordered a follow-up while it's hot.")
 
 
+# --------------------------------------------------------------------------- tiktok drafts
+
+TIKTOK_LOGINS = {}   # state -> (district, code_verifier, time): sign-ins in progress
+TIKTOK_LOCK = threading.Lock()
+
+
+def tiktok_keys():
+    s = sm.load_settings()
+    return s.get("tiktok_client_key", "").strip(), s.get("tiktok_client_secret", "").strip()
+
+
+def tiktok_token(district):
+    """A working access token for the district's account (refreshed when needed), or raises TikTokError."""
+    with TIKTOK_LOCK:
+        accounts = tiktoklib.load_accounts(sm.SETTINGS_DIR)
+        acc = accounts.get(district)
+        if not acc:
+            raise tiktoklib.TikTokError("Connect this district's TikTok account first.")
+        if tiktoklib.needs_refresh(acc):
+            key, secret = tiktok_keys()
+            if time.time() > acc.get("refresh_expires_at", 0):
+                raise tiktoklib.TikTokError("The TikTok sign-in expired. Connect the account again in Agent Town.")
+            acc = tiktoklib.refresh(key, secret, acc)
+            accounts[district] = acc
+            tiktoklib.save_accounts(sm.SETTINGS_DIR, accounts)
+        return acc["access_token"]
+
+
+def send_to_drafts(entry):
+    """The publisher sends one finished video to its district's TikTok drafts."""
+    path = os.path.join(sm.OUTPUT_DIR, os.path.basename(entry["name"]))
+    if not os.path.isfile(path):
+        raise tiktoklib.TikTokError("The video file is gone from the library.")
+    publish_id = tiktoklib.upload_to_drafts(tiktok_token(entry["district"]), path)
+    TOWN.mark_sent(entry["name"], publish_id)
+    who = TOWN.data["settings"][entry["district"]].get("account") or "your account"
+    TOWN.log(entry["district"], "publisher",
+             f"Sent \"{entry['title']}\" to the TikTok drafts of {who}. Open TikTok, paste the caption and tap Post.")
+    return publish_id
+
+
+def town_send_due():
+    """At each video's posting time, the publisher sends it to TikTok drafts (if the district is connected)."""
+    accounts = tiktoklib.load_accounts(sm.SETTINGS_DIR)
+    for district in townlib.DISTRICTS:
+        if district not in accounts or not TOWN.data["settings"][district].get("auto_send", True):
+            continue
+        for entry in TOWN.due_to_send(district)[:1]:   # one at a time; TikTok allows 5 waiting drafts a day
+            TOWN.set_live(district=district, role="publisher", message="Sending a video to your TikTok drafts...", pct=100)
+            try:
+                send_to_drafts(entry)
+            except Exception as err:
+                TOWN.mark_sent(entry["name"], error=err)
+                TOWN.log(district, "publisher", f"Couldn't send \"{entry['title']}\" to TikTok: {err} Will try again in 15 minutes.")
+            finally:
+                TOWN.set_live(district=None, role=None, message="", pct=0, order=None)
+
+
 def town_tick():
     """One step of the town: run the next order, or let a scout on autopilot find more work."""
+    if not jobs_running():
+        try:
+            town_send_due()
+        except Exception:
+            traceback.print_exc()
     if time.time() < TOWN_PAUSE["until"]:
         return
     order = TOWN.next_order()
@@ -639,6 +703,8 @@ class Handler(BaseHTTPRequestHandler):
             s = sm.load_settings()
             self.send_json({"has_key": bool(s["pexels_key"]), "has_pixabay_key": bool(s["pixabay_key"]),
                             "has_hf_key": bool(s.get("higgsfield_key_id") and s.get("higgsfield_key_secret")),
+                            "has_tiktok_app": bool(s.get("tiktok_client_key") and s.get("tiktok_client_secret")),
+                            "tiktok_redirect": tiktoklib.redirect_uri(PORT),
                             "creators": {k: ugclib.has_creator(sm.SETTINGS_DIR, k) for k in ("shop", "whatif")},
                             "ollama_model": s["ollama_model"], "version": sm.__version__,
                             "voice": s["voice"], "voices": VOICES, "ai_ready": ai.ai_ready(),
@@ -661,7 +727,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"build": BUILD, "update": {k: UPDATE[k] for k in ("state", "message", "checked")},
                             "live_updates": bool(os.environ.get("SHORTS_SUPERVISED")), "every": UPDATE_EVERY})
         elif url.path == "/api/town":
-            self.send_json(TOWN.snapshot())
+            snap = TOWN.snapshot()
+            accounts = tiktoklib.load_accounts(sm.SETTINGS_DIR)
+            for d in snap["districts"]:
+                acc = accounts.get(d["key"])
+                d["tiktok"] = {"connected": bool(acc), "name": (acc or {}).get("display_name", "")}
+            snap["tiktok_ready"] = all(tiktok_keys())
+            self.send_json(snap)
+        elif url.path == "/tiktok/connect":
+            return self.tiktok_connect(parse_qs(url.query).get("district", [""])[0])
+        elif url.path.rstrip("/") == "/tiktok/callback":
+            return self.tiktok_callback(parse_qs(url.query))
         elif url.path == "/api/shop/options":
             self.send_json({"formats": [{"key": k, "name": v["name"], "tagline": v["tagline"], "beats": v["beats"]}
                                         for k, v in shoplib.SHOP_FORMATS.items()],
@@ -749,6 +825,21 @@ class Handler(BaseHTTPRequestHandler):
             items = [s for s in storylib.load_series(sm.SETTINGS_DIR) if s.get("id") != sid]
             storylib.save_series(sm.SETTINGS_DIR, items)
             return self.send_json({"ok": True})
+        if route == "/api/tiktok/send":
+            entry = TOWN.find_made(str(body.get("name", "")))
+            if not entry:
+                return self.send_json({"error": "That video isn't in the town's list."}, 404)
+            try:
+                send_to_drafts(entry)
+            except tiktoklib.TikTokError as err:
+                return self.send_json({"error": str(err)}, 400)
+            return self.send_json({"ok": True})
+        if route == "/api/tiktok/disconnect":
+            with TIKTOK_LOCK:
+                accounts = tiktoklib.load_accounts(sm.SETTINGS_DIR)
+                accounts.pop(str(body.get("district")), None)
+                tiktoklib.save_accounts(sm.SETTINGS_DIR, accounts)
+            return self.send_json({"ok": True})
         if route == "/api/creator":
             return self.post_creator(body)
         if route == "/api/update/check":
@@ -814,6 +905,61 @@ class Handler(BaseHTTPRequestHandler):
         sm.save_settings(remember)
         self.start("video", run_job, idea, str(body.get("style", "")).strip(), mode, seconds, script,
                    None if image_style == "auto" else image_style, story)
+
+    def send_page(self, title, text, back="/#town"):
+        import html as _html
+        title, text = _html.escape(str(title)), _html.escape(str(text))
+        html = (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                f"<title>{title}</title><body style='background:#04050b;color:#eef2ff;font:16px system-ui;display:grid;"
+                f"place-items:center;min-height:100vh;margin:0;text-align:center;padding:20px'><div><h2>{title}</h2>"
+                f"<p>{text}</p><p><a style='color:#22e4ff' href='{back}'>Back to Shorts Maker</a></p></div>"
+                f"<script>setTimeout(()=>location.href='{back}',2500)</script>").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(html)))
+        self.end_headers()
+        self.wfile.write(html)
+
+    def tiktok_connect(self, district):
+        key, secret = tiktok_keys()
+        if district not in townlib.DISTRICTS:
+            return self.send_page("Unknown district", "Pick a district in Agent Town.")
+        if not (key and secret):
+            return self.send_page("Add your TikTok app first", "Paste your TikTok Client key and secret in Settings "
+                                  "(the steps are listed there), then click Connect again.", "/#settings")
+        import secrets as _secrets
+        state = _secrets.token_urlsafe(24)
+        verifier, challenge = tiktoklib.new_pkce()
+        TIKTOK_LOGINS[state] = (district, verifier, time.time())
+        self.send_response(302)
+        self.send_header("Location", tiktoklib.authorize_url(key, PORT, state, challenge))
+        self.end_headers()
+
+    def tiktok_callback(self, q):
+        state = (q.get("state") or [""])[0]
+        login = TIKTOK_LOGINS.pop(state, None)
+        if (q.get("error") or [""])[0]:
+            return self.send_page("TikTok didn't connect", (q.get("error_description") or q.get("error"))[0])
+        if not login or time.time() - login[2] > 900:
+            return self.send_page("That sign-in expired", "Click Connect in Agent Town again.")
+        district, verifier, _ = login
+        key, secret = tiktok_keys()
+        try:
+            acc = tiktoklib.exchange_code(key, secret, (q.get("code") or [""])[0], PORT, verifier)
+        except tiktoklib.TikTokError as err:
+            return self.send_page("TikTok didn't connect", str(err))
+        if "video.upload" not in acc.get("scope", "video.upload"):
+            return self.send_page("Missing permission", "TikTok didn't grant video.upload. Turn it on for your app at "
+                                  "developers.tiktok.com and connect again.")
+        info = tiktoklib.user_info(acc["access_token"])
+        acc["display_name"] = info.get("display_name", "")
+        with TIKTOK_LOCK:
+            accounts = tiktoklib.load_accounts(sm.SETTINGS_DIR)
+            accounts[district] = acc
+            tiktoklib.save_accounts(sm.SETTINGS_DIR, accounts)
+        TOWN.log(district, "publisher", f"Connected to TikTok{(' as ' + acc['display_name']) if acc['display_name'] else ''}. "
+                 "Finished videos will go to your drafts at their posting time.")
+        self.send_page("TikTok connected", f"{townlib.DISTRICTS[district]['name']} will now send its videos to your TikTok drafts.")
 
     def post_creator(self, body):
         """Save the face that talks in UGC hooks, for one district."""
@@ -929,7 +1075,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_settings(self, body):
         updates = {}
-        for k in ("pexels_key", "pixabay_key", "higgsfield_key_id", "higgsfield_key_secret"):
+        for k in ("pexels_key", "pixabay_key", "higgsfield_key_id", "higgsfield_key_secret",
+                  "tiktok_client_key", "tiktok_client_secret"):
             if str(body.get(k, "")).strip():
                 updates[k] = body[k]
         for k in ("ollama_model", "voice", "ai_image_quality", "visual_mode", "image_style"):

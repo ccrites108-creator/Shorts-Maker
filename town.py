@@ -41,9 +41,10 @@ DISTRICTS = {
 
 DEFAULTS = {
     "whatif": {"autopilot": False, "per_day": 3, "niche": "science, space and history", "seconds": 45,
-               "account": "", "post_times": "11:00, 15:00, 19:00", "ugc": "off"},
+               "account": "", "post_times": "11:00, 15:00, 19:00", "ugc": "off",
+               "auto_send": True},
     "shop": {"autopilot": False, "per_day": 3, "seconds": 30, "account": "", "post_times": "12:00, 17:00, 20:00",
-             "ugc": "off"},
+             "ugc": "off", "auto_send": True},
 }
 
 PINNED_PROMPT = """You grow TikTok accounts. Write ONE pinned comment for this video that makes viewers reply and follow.
@@ -203,6 +204,8 @@ class Town:
                     s["seconds"] = max(30, min(90, int(changes["seconds"])))
                 except (TypeError, ValueError):
                     pass
+            if "auto_send" in changes:
+                s["auto_send"] = bool(changes["auto_send"])
             if changes.get("ugc") in ("off", "free", "higgsfield"):
                 s["ugc"] = changes["ugc"]
             if "account" in changes:
@@ -298,6 +301,7 @@ class Town:
 
     def record_video(self, district, result, label, order=None, pinned="", post_at=None):
         entry = {"t": time.time(), "district": district, "name": result["name"], "title": result["title"],
+                 "caption": result.get("description", ""),
                  "label": label, "pinned": pinned, "post_at": post_at, "status": "ready", "stats": {},
                  "order": {k: v for k, v in (order or {}).items() if k in ("idea", "product_id", "format", "part")}}
         with self.lock:
@@ -336,9 +340,31 @@ class Town:
                     except (TypeError, ValueError):
                         pass
             if posted is not None:
-                m["status"] = "posted" if posted else "ready"
+                m["status"] = "posted" if posted else ("sent" if m.get("publish_id") else "ready")
             if m["stats"]:
                 m["status"] = "posted"
+            self.save()
+            return dict(m)
+
+    def due_to_send(self, district, now=None):
+        """Videos whose posting time has come and that haven't gone to TikTok drafts yet."""
+        now = now or time.time()
+        return [m for m in self.data["made"] if m["district"] == district and m.get("status") == "ready"
+                and m.get("post_at") and m["post_at"] <= now and int(m.get("send_tries", 0)) < 3
+                and now >= m.get("retry_at", 0)]
+
+    def mark_sent(self, name, publish_id=None, error=None):
+        with self.lock:
+            m = self.find_made(name)
+            if not m:
+                return None
+            if error:
+                m["send_tries"] = int(m.get("send_tries", 0)) + 1
+                m["retry_at"] = time.time() + 15 * 60
+                m["send_error"] = str(error)[:200]
+            else:
+                m.update(status="sent", sent_at=time.time(), publish_id=publish_id or "")
+                m.pop("send_error", None)
             self.save()
             return dict(m)
 

@@ -8,6 +8,7 @@ import shop  # noqa: E402
 import story  # noqa: E402
 import town  # noqa: E402
 import ugc  # noqa: E402
+import tiktok  # noqa: E402
 import shorts_maker as sm  # noqa: E402
 
 
@@ -198,6 +199,38 @@ class UGCTests(unittest.TestCase):
         out = ugc.talking_photo(os.path.join(d, "face.jpg"), audio, 1.5, os.path.join(d, "o.mp4"), sm.FFMPEG, size=(270, 480))
         self.assertGreater(os.path.getsize(out), 1000)
         self.assertGreater(sm.audio_seconds(out), 1.3)
+
+
+class TikTokTests(unittest.TestCase):
+    def test_chunks(self):
+        self.assertEqual(tiktok.chunk_plan(1000), (1000, 1))
+        self.assertEqual(tiktok.chunk_plan(50_000_123), (10_000_000, 5))   # TikTok's own example
+        size = 12_000_000
+        chunk, n = tiktok.chunk_plan(size)
+        self.assertEqual((chunk, n), (10_000_000, 1))   # last chunk absorbs the leftover bytes
+
+    def test_pkce_and_url(self):
+        import hashlib, urllib.parse
+        v, c = tiktok.new_pkce()
+        self.assertTrue(43 <= len(v) <= 128)
+        self.assertEqual(c, hashlib.sha256(v.encode()).hexdigest())
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(tiktok.authorize_url("ck", 8765, "st", c)).query)
+        self.assertEqual(q["redirect_uri"], ["http://localhost:8765/tiktok/callback/"])
+        self.assertEqual(q["code_challenge_method"], ["S256"])
+        self.assertIn("video.upload", q["scope"][0])
+
+    def test_due_to_send(self):
+        t = town.Town(tempfile.mkdtemp())
+        t.record_video("shop", {"name": "a.mp4", "title": "A", "description": "cap"}, "A", post_at=time.time() - 5)
+        t.record_video("shop", {"name": "b.mp4", "title": "B"}, "B", post_at=time.time() + 3600)
+        self.assertEqual([m["name"] for m in t.due_to_send("shop")], ["a.mp4"])
+        t.mark_sent("a.mp4", error="boom")
+        self.assertEqual(t.due_to_send("shop"), [])   # waits before retrying
+        t.mark_sent("a.mp4", "pid1")
+        self.assertEqual(t.find_made("a.mp4")["status"], "sent")
+        self.assertEqual(t.find_made("a.mp4")["caption"], "cap")
+        t.set_stats("a.mp4", posted=False)
+        self.assertEqual(t.find_made("a.mp4")["status"], "sent")
 
 
 if __name__ == "__main__":
