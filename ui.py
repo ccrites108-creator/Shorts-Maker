@@ -164,6 +164,12 @@ box-shadow:0 0 28px rgba(34,228,255,.25),0 0 50px rgba(255,62,207,.15)}
 .progress{border-color:rgba(34,228,255,.5);box-shadow:var(--glow),0 8px 30px rgba(0,0,0,.4);background:var(--card);backdrop-filter:blur(16px)}
 .phone{box-shadow:0 0 0 1px rgba(34,228,255,.3),0 0 40px rgba(34,228,255,.15),0 20px 60px rgba(0,0,0,.6)}
 .grid.wide{grid-template-columns:minmax(0,1fr)}
+.creator{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.creator .face{width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--accent2);box-shadow:var(--glow);background:var(--bg2);display:grid;place-items:center;font-size:24px;overflow:hidden}
+.creator .face img{width:100%;height:100%;object-fit:cover}
+.creator label.ghost{cursor:pointer;margin:0;font-weight:600}
+.creator input[type=file]{display:none}
+.ugcsel{width:auto;padding:6px 10px}
 .upd{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;display:flex;gap:12px;align-items:center;max-width:calc(100% - 32px);
 padding:12px 16px;border-radius:14px;background:rgba(10,14,32,.92);border:1px solid rgba(34,228,255,.5);box-shadow:var(--glow),0 12px 40px rgba(0,0,0,.5);backdrop-filter:blur(14px);font-size:14px}
 .upd .spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(34,228,255,.25);border-top-color:var(--accent2);animation:spin 1s linear infinite;flex:none}
@@ -440,6 +446,16 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       <div class="hint">Shown in the hook, every other scene and the ending. Stock clips (or AI pictures) fill the rest, using your choice on the Create tab.</div>
       <div class="thumbs" id="pthumbs"></div></div>
     <div class="field"><span class="lab">Video style</span><div class="formats" id="shopFormats"></div><select id="shopFormat" hidden></select></div>
+    <div class="field"><span class="lab">AI creator hook</span>
+      <div class="seg" data-for="shopUgc">
+        <button type="button" data-v="off">Off<small>Product photos and clips</small></button>
+        <button type="button" data-v="free">Free creator<small>Your creator photo talks</small></button>
+        <button type="button" data-v="higgsfield">Higgsfield<small>Real AI creator video, uses credits</small></button>
+      </div>
+      <select id="shopUgc" hidden><option value="off">Off</option><option value="free">Free</option><option value="higgsfield">Higgsfield</option></select>
+      <div id="shopCreator" style="margin-top:10px"></div>
+      <div class="hint">The first scene shows a creator talking to the camera, the way top UGC videos open. Use a photo of a face you have the rights to (yourself, or an AI-made person), looking at the camera.</div>
+    </div>
     <div class="field"><span class="lab">How should it end?</span><div class="seg" id="ctaSeg" data-for="shopCta"></div><select id="shopCta" hidden></select></div>
     <div class="field"><span class="lab">How many videos?</span>
       <div class="seg" data-for="shopCount">
@@ -542,6 +558,12 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       <label for="model">Script model (Ollama)</label>
       <input id="model" placeholder="llama3.2">
       <div class="hint">Any model you've downloaded with <code>ollama pull</code>. Bigger models write better scripts.</div>
+    </div>
+    <div class="field">
+      <label for="hfid">Higgsfield API key (optional, for the paid AI creator)</label>
+      <div class="row"><input id="hfid" type="password" autocomplete="off" placeholder="Key ID" style="flex:1;min-width:160px">
+      <input id="hfsecret" type="password" autocomplete="off" placeholder="Key secret" style="flex:1;min-width:160px"></div>
+      <div class="hint">Make one at <a href="https://console.higgsfield.ai" target="_blank" rel="noopener">console.higgsfield.ai</a>. Only used when a district's AI creator is set to Higgsfield, and each video then uses credits.</div>
     </div>
     <button class="ghost" id="save">Save settings</button>
     <span class="hint" id="saved" style="margin-left:10px"></span>
@@ -676,6 +698,8 @@ async function loadSettings() {
   $('pexels').placeholder = s.has_key ? 'Key saved. Paste a new one to replace it.' : 'Paste your key here';
   $('pixabay').placeholder = s.has_pixabay_key ? 'Key saved. Paste a new one to replace it.' : 'Paste your key here';
   $('model').value = s.ollama_model;
+  $('hfid').placeholder = s.has_hf_key ? 'Key saved. Paste a new one to replace it.' : 'Key ID';
+  $('hfsecret').placeholder = s.has_hf_key ? 'Saved' : 'Key secret';
   $('voice').innerHTML = s.voices.map(v => `<option value="${v[0]}">${v[1]}</option>`).join('');
   $('voice').value = s.voice;
   $('mode').value = (!s.has_key && !s.has_pixabay_key && s.ai_ready) ? 'ai_images' : s.visual_mode;
@@ -734,8 +758,9 @@ $('length').oninput = updateLength;
 
 $('save').onclick = async () => {
   await api('/api/settings', {pexels_key: $('pexels').value, pixabay_key: $('pixabay').value,
+                              higgsfield_key_id: $('hfid').value, higgsfield_key_secret: $('hfsecret').value,
                               ollama_model: $('model').value, voice: $('voice').value});
-  $('pexels').value = ''; $('pixabay').value = '';
+  $('pexels').value = ''; $('pixabay').value = ''; $('hfid').value = ''; $('hfsecret').value = '';
   $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500);
   loadSettings();
 };
@@ -1089,6 +1114,7 @@ async function loadShop() {
   }
   shopProducts = ((await api('/api/shop/products')).items) || [];
   renderProducts();
+  if (!$('shopCreator').firstChild) $('shopCreator').append(creatorPicker('shop'));
 }
 function renderProducts() {
   $('prodCard').hidden = !shopProducts.length;
@@ -1142,7 +1168,7 @@ $('shopGo').onclick = async () => {
   shopId = saved.product.id; shopImages = null;
   const look = lookBody();
   const res = await api('/api/shop/generate', {product_id: shopId, format: $('shopFormat').value, cta: $('shopCta').value,
-    count: +$('shopCount').value, seconds: +$('plength').value, mode: look.mode,
+    count: +$('shopCount').value, seconds: +$('plength').value, mode: look.mode, ugc: $('shopUgc').value,
     image_style: look.image_style === 'auto' ? '' : look.image_style});
   if (res.error) { setError(res.error); return; }
   const n = +$('shopCount').value;
@@ -1224,12 +1250,30 @@ function buildDistrict(d) {
     set, growthSet(d)));
   return box;
 }
+function creatorPicker(key) {
+  const face = el('div', {class: 'face'}, '🙂');
+  const show = url => { face.innerHTML = ''; face.append(el('img', {src: url, alt: 'Creator photo'})); };
+  if (cfg.creators && cfg.creators[key]) show(`/creator/${key}.jpg?t=${Date.now()}`);
+  const inp = el('input', {type: 'file', accept: 'image/*'});
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    const data = await shrink(f); if (!data) { setError("That file isn't a photo."); return; }
+    const r = await api('/api/creator', {district: key, image: data});
+    if (r.error) setError(r.error); else { show(r.url); cfg.creators = Object.assign({}, cfg.creators, {[key]: true}); }
+  };
+  return el('div', {class: 'creator'}, face, el('label', {class: 'ghost'}, inp, 'Creator photo'));
+}
 function growthSet(d) {
   const acct = el('input', {class: 'acct', placeholder: '@youraccount', maxlength: '25', style: 'width:150px', 'aria-label': 'TikTok account'});
   acct.onchange = () => api('/api/town/settings', {district: d.key, account: acct.value}).then(loadTown);
   const times = el('input', {class: 'times', placeholder: '11:00, 15:00, 19:00', maxlength: '60', style: 'flex:1;min-width:150px', 'aria-label': 'Posting times'});
   times.onchange = () => api('/api/town/settings', {district: d.key, post_times: times.value}).then(loadTown);
-  return el('div', {class: 'dset'}, el('span', {}, 'TikTok account'), acct, el('span', {}, 'posts at'), times);
+  const ugcSel = el('select', {class: 'ugcsel', 'aria-label': 'AI creator hook'});
+  ugcSel.innerHTML = '<option value="off">Off</option><option value="free">Free creator</option><option value="higgsfield">Higgsfield creator (credits)</option>';
+  ugcSel.onchange = () => api('/api/town/settings', {district: d.key, ugc: ugcSel.value}).then(loadTown);
+  return el('div', {style: 'display:grid;gap:10px'},
+    el('div', {class: 'dset'}, el('span', {}, 'TikTok account'), acct, el('span', {}, 'posts at'), times),
+    el('div', {class: 'dset'}, el('span', {}, 'AI creator hook'), ugcSel, creatorPicker(d.key)));
 }
 function planItem(v) {
   const det = el('details', {class: 'plan', 'data-name': v.name});
@@ -1300,6 +1344,7 @@ async function loadTown() {
     box.querySelector('.fol').textContent = num(d.followers); box.querySelector('.vws').textContent = num(d.views);
     const acct = box.querySelector('.acct'); if (document.activeElement !== acct) acct.value = d.settings.account || '';
     const times = box.querySelector('.times'); if (document.activeElement !== times) times.value = d.settings.post_times || '';
+    const us = box.querySelector('.ugcsel'); if (document.activeElement !== us) us.value = d.settings.ugc || 'off';
     if (d.key === 'shop') {
       const sel = box.querySelector('.prodsel'), fmt = box.querySelector('.fmtsel');
       if (document.activeElement !== sel) { const keep = sel.value;

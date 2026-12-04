@@ -7,6 +7,7 @@ os.environ.setdefault("SHORTS_SETTINGS_DIR", tempfile.mkdtemp())
 import shop  # noqa: E402
 import story  # noqa: E402
 import town  # noqa: E402
+import ugc  # noqa: E402
 import shorts_maker as sm  # noqa: E402
 
 
@@ -168,6 +169,35 @@ class GrowthTests(unittest.TestCase):
         snap = [d for d in t.snapshot()["districts"] if d["key"] == "shop"][0]
         self.assertEqual((snap["followers"], snap["views"]), (6, 1210))
         self.assertEqual(len(snap["agents"]), 6)
+
+
+class UGCTests(unittest.TestCase):
+    def test_normalize(self):
+        self.assertIsNone(ugc.normalize({"engine": "off"}))
+        self.assertEqual(ugc.normalize({"engine": "free", "creator": "../x"}), {"engine": "free", "creator": "shop"})
+        s = story.normalize({"format": "whatif", "ugc": {"engine": "higgsfield", "creator": "whatif"}})
+        self.assertEqual(s["ugc"]["engine"], "higgsfield")
+
+    def test_payload(self):
+        p = ugc.hf_payload("https://x/y.jpg", 'This "tiny" blender is wild.', {"name": "Mini Blender"}, seconds=8)
+        self.assertEqual((p["duration"], p["sound"], p["aspect_ratio"]), (10, "on", "9:16"))
+        self.assertIn("Mini Blender", p["prompt"])
+        self.assertNotIn('"tiny"', p["prompt"])
+        self.assertEqual(ugc.hf_payload("u", "Hi there friend.", seconds=3)["duration"], 5)
+
+    def test_needs_key(self):
+        with self.assertRaises(ugc.UGCError):
+            ugc.Higgsfield("", "")
+
+    def test_talking_photo(self):
+        from PIL import Image
+        d = tempfile.mkdtemp()
+        Image.new("RGB", (600, 800), (200, 120, 90)).save(os.path.join(d, "face.jpg"))
+        audio = os.path.join(d, "a.mp3")
+        sm.run_ffmpeg([sm.FFMPEG, "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=1.5", audio], "test audio")
+        out = ugc.talking_photo(os.path.join(d, "face.jpg"), audio, 1.5, os.path.join(d, "o.mp4"), sm.FFMPEG, size=(270, 480))
+        self.assertGreater(os.path.getsize(out), 1000)
+        self.assertGreater(sm.audio_seconds(out), 1.3)
 
 
 if __name__ == "__main__":
