@@ -91,6 +91,7 @@ DEFAULT_SETTINGS = {
     "story_ending": "follow",
     "intro_button": "subscribe",  # "subscribe", "follow" or "both"
     "ai_image_quality": "standard",  # "fast", "standard" or "high"
+    "ai_memory": "auto",              # "auto", "low" (small graphics chips) or "cpu" (processor only)
     "video_seconds": "45",           # how long the finished video should be (30 to 90)
     "image_style": "auto",           # a key of IMAGE_STYLES, or "auto" to let the script decide
     "higgsfield_key_id": "",         # only for the paid Higgsfield creator (console.higgsfield.ai)
@@ -1225,8 +1226,39 @@ def slugify(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:50] or "video"
 
 
-def ai_visual(i, n, scene, look, quality, tmp, say, pct, warnings, can_fall_back, bible=""):
-    """Paint an AI picture for one scene on this computer. Returns ('image', path) or None."""
+def openverse_image(queries, used, tmp, idx):
+    """A free, openly licensed photo from Openverse (no account or key needed). ('image', path) or None."""
+    base = os.environ.get("OPENVERSE_API_BASE", "https://api.openverse.org").rstrip("/")
+    for q in queries:
+        params = {"q": q[:100], "page_size": 12, "mature": "false", "license_type": "commercial"}
+        try:
+            with _http_get(f"{base}/v1/images/?{urllib.parse.urlencode(params)}", timeout=20) as r:
+                results = json.loads(r.read()).get("results", [])
+        except (OSError, ValueError):
+            continue
+        results = [x for x in results if x.get("url") and ("ov", x.get("id")) not in used]
+        results.sort(key=lambda x: (0 if (x.get("height") or 0) >= (x.get("width") or 1) else 1,
+                                    -min(x.get("height") or 0, 2000)))
+        for x in results[:5]:
+            path = os.path.join(tmp, f"scene{idx}_ov.jpg")
+            try:
+                download(x["url"], path)
+                with Image.open(path) as im:
+                    if min(im.size) < 300:
+                        continue
+            except Exception:
+                continue
+            used.add(("ov", x.get("id")))
+            return "image", path
+    return None
+
+
+def ai_visual(i, n, scene, look, quality, tmp, say, pct, warnings, state, bible="", memory="auto"):
+    """Paint an AI picture for one scene on this computer. Returns ('image', path) or None (the caller then
+    uses stock footage, a free photo or an earlier picture, so a picture problem never stops the video).
+    state is shared by all scenes of one video: after two failures the rest of the video skips AI pictures."""
+    if state.get("fails", 0) >= 2:
+        return None
     subject = scene.get("image_prompt") or scene.get("visual_query") or scene["narration"]
     prompt = (f"{subject}. {bible + '. ' if bible else ''}{look}. Vertical composition. "
               "No text, no letters, no words, no logos, no interface elements.")
@@ -1239,15 +1271,17 @@ def ai_visual(i, n, scene, look, quality, tmp, say, pct, warnings, can_fall_back
 
     say(pct, label + "...")
     try:
-        reused = ai_images.generate_image(prompt, path, quality, progress=tick, use_cache=not scene.get("fresh"))
+        reused = ai_images.generate_image(prompt, path, quality, progress=tick, use_cache=not scene.get("fresh"),
+                                          memory=memory)
         if reused:
             say(pct, f"Scene {i + 1} of {n}: reusing the picture painted earlier.")
     except ai_images.AIError as err:
-        if not can_fall_back:  # nothing else to use, so say what went wrong instead of making colored screens
-            raise PipelineError(f"The AI picture for scene {i + 1} didn't work. {err}")
-        warnings.append(f"Scene {i + 1}: the AI picture didn't work, so stock footage was used. {err}")
-        say(pct, f"Scene {i + 1}: the AI picture didn't work. Using other footage for this scene.")
+        state["fails"] = state.get("fails", 0) + 1
+        more = " The rest of this video uses other pictures." if state["fails"] >= 2 else ""
+        warnings.append(f"Scene {i + 1}: the AI picture didn't work, so another picture was used.{more} {err}")
+        say(pct, f"Scene {i + 1}: the AI picture didn't work. Using another picture for this scene.")
         return None
+    state.setdefault("pictures", []).append(path)
     return "image", path
 
 
@@ -1370,6 +1404,7 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
     scenes = script["scenes"]
     look = IMAGE_STYLES[chosen][1] if chosen in IMAGE_STYLES else (script.get("visual_style") or DEFAULT_LOOK)
     has_stock = bool(settings["pexels_key"] or settings["pixabay_key"])
+    ai_state = {}   # shared by the scenes: how many AI pictures failed, and the ones that worked
     if mode == "mix" and not has_stock:
         mode = "ai_images"  # nothing to mix the AI pictures with
     if mode == "stock" and not has_stock and ai_images.ai_ready():
@@ -1474,7 +1509,8 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
             if not visual and (mode == "ai_images" or (mode == "mix" and i % 2 == 1)):   # in a mix, scenes 2, 4, 6... are AI pictures
                 scene_look = IMAGE_STYLES[scene["style"]][1] if scene.get("style") in IMAGE_STYLES else look
                 visual = ai_visual(i, len(scenes), scene, scene_look, settings["ai_image_quality"],
-                                   tmp, say, base + step // 3, warnings, has_stock, (story or {}).get("bible", ""))
+                                   tmp, say, base + step // 3, warnings, ai_state, (story or {}).get("bible", ""),
+                                   settings.get("ai_memory", "auto"))
             if not visual and has_stock:
                 say(base + step // 3, f"Scene {i + 1} of {len(scenes)}: finding footage...")
                 q = scene["visual_query"]
@@ -1482,6 +1518,12 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                                    if len(w.strip(".,!?\"'")) > 5}, key=len, reverse=True)[:2]
                 queries = [x for x in dict.fromkeys([q, " ".join(q.split()[:2]), " ".join(keywords), short_idea]) if x.strip()]
                 visual = find_visual(queries, used, settings, tmp, i, need=duration)
+            if not visual and (mode in ("ai_images", "mix") or not has_stock):   # free photo, no key needed
+                visual = openverse_image([x for x in dict.fromkeys([scene.get("visual_query") or "", short_idea]) if x.strip()],
+                                         used, tmp, i)
+            if not visual and ai_state.get("pictures"):   # reuse a picture painted earlier in this video
+                pics = ai_state["pictures"]
+                visual = ("image", pics[i % len(pics)])
             if not visual and product_photos:   # no footage found: another product photo beats a plain color
                 prepared = os.path.join(tmp, f"s{i}_product.jpg")
                 prepare_product_photo(product_photos[i % len(product_photos)], prepared)
