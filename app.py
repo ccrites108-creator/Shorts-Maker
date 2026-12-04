@@ -890,6 +890,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": str(err)}, 404)
             growth_follow_ups(entry["district"])
             return self.send_json({"ok": True})
+        if route == "/api/town/delete_video":
+            name = os.path.basename(str(body.get("name", "")))
+            if not TOWN.remove_made(name):
+                return self.send_json({"error": "That video isn't in the posting plan anymore."}, 404)
+            if body.get("file"):   # also delete the video and its notes from the Library
+                path = os.path.join(sm.OUTPUT_DIR, name)
+                try:
+                    for f in (path, path[:-4] + ".txt"):
+                        if name.endswith(".mp4") and os.path.isfile(f):
+                            os.remove(f)
+                except OSError as err:
+                    return self.send_json({"error": f"Took it off the plan, but couldn't delete the file ({err}). "
+                                                    "Close anything that is playing it and delete it from the Library."}, 500)
+            return self.send_json({"ok": True})
         if route == "/api/town/remove":
             TOWN.remove_order(str(body.get("id", "")))
             return self.send_json({"ok": True})
@@ -1105,6 +1119,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "That video wasn't found."}, 404)
         try:
             os.remove(path)
+            TOWN.remove_made(name)   # a deleted video can't be posted, so take it off the posting plan too
             notes = path[:-4] + ".txt"
             if os.path.isfile(notes):
                 os.remove(notes)

@@ -388,5 +388,16 @@ class PictureTests(unittest.TestCase):
             del os.environ["OPENVERSE_API_BASE"]
             srv.shutdown()
 
+
+class PlanDeleteTests(unittest.TestCase):
+    def test_remove_from_plan(self):
+        d = tempfile.mkdtemp()
+        t = town.Town(d)
+        t.record_video("whatif", {"name": "a.mp4", "title": "A"}, "A")
+        t.record_video("whatif", {"name": "b.mp4", "title": "B"}, "B")
+        self.assertTrue(t.remove_made("a.mp4"))
+        self.assertFalse(t.remove_made("a.mp4"))
+        self.assertEqual([m["name"] for m in town.Town(d).data["made"]], ["b.mp4"])   # saved
+
 if __name__ == "__main__":
     unittest.main()
