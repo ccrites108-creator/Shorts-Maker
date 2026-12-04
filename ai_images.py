@@ -37,6 +37,9 @@ SD_DIR = os.path.join(AI_DIR, "sd")
 SD_CPU_DIR = os.path.join(AI_DIR, "sd-cpu")  # plain-processor build, used if the graphics chip runs out of memory
 CPU_MARK = os.path.join(AI_DIR, "use_cpu.txt")
 CLIP_MARK = os.path.join(AI_DIR, "clip_on_cpu.txt")
+LOW_MARK = os.path.join(AI_DIR, "low_memory.txt")   # written after a picture only worked in low-memory mode
+LOW_FLAGS = ["--clip-on-cpu", "--vae-on-cpu", "--offload-to-cpu", "--vae-tiling"]
+MEMORY_MODES = {"auto": "Automatic", "low": "Low memory", "cpu": "Processor only"}
 MODEL_DIR = os.path.join(AI_DIR, "models")
 
 SD_RELEASE_API = os.environ.get(
@@ -371,12 +374,33 @@ def _repair_truncated_model(log):
     return False
 
 
-def generate_image(prompt, out_path, quality="standard", seed=None, progress=None, use_cache=True):
+def low_memory_remembered():
+    return os.path.exists(LOW_MARK)
+
+
+def _remember_low_memory():
+    try:
+        with open(LOW_MARK, "w", encoding="utf-8") as f:
+            f.write("Pictures only worked in low-memory mode on this computer, so it is used from now on. "
+                    "Delete this file to try the normal mode again.\n")
+    except OSError:
+        pass
+
+
+def generate_image(prompt, out_path, quality="standard", seed=None, progress=None, use_cache=True, memory="auto"):
     """Paint one AI picture into out_path (a .png). progress(seconds_so_far) is called while waiting.
+    memory: "auto" (normal, and retries in low-memory mode if the program crashes), "low" (smaller picture,
+    the text, VAE and most of the model kept in normal memory) or "cpu" (no graphics chip at all).
     Returns True if an earlier picture for the very same prompt was reused instead of painting a new one."""
     check_supported()
     if not find_sd_cli() or not ai_ready():
         raise AIError("AI images aren't set up yet.")
+    memory = memory if memory in MEMORY_MODES else "auto"
+    if memory == "cpu" and sys.platform == "win32" and not using_cpu():
+        switch_to_cpu()
+    low = memory in ("low", "cpu") or low_memory_remembered()
+    if low:
+        quality = "fast"
     cached = _cache_file(prompt, quality)
     if use_cache and os.path.exists(cached):
         try:
@@ -385,10 +409,10 @@ def generate_image(prompt, out_path, quality="standard", seed=None, progress=Non
             return True
         except OSError:
             pass
-    width, height = SIZES.get(quality, SIZES["standard"])
     seed = random.randint(1, 2 ** 31 - 1) if seed is None else seed
 
-    def attempt(more=()):
+    def attempt(more=(), size=None):
+        width, height = SIZES.get(size or quality, SIZES["standard"])
         exe = find_sd_cli()
         base, extras = _command(exe, prompt, out_path, width, height, seed, using_cpu())
         base = base + [m for m in more if m not in base]
@@ -398,32 +422,32 @@ def generate_image(prompt, out_path, quality="standard", seed=None, progress=Non
             code, log = _run(base, cwd, progress)  # try again with only the essential settings
         return code, log, base + extras
 
-    code, log, cmd = attempt()
+    failed = lambda: code != 0 or not os.path.exists(out_path)
+    code, log, cmd = attempt(LOW_FLAGS if low else ())
     if code != 0 and _repair_truncated_model(log):
         raise AIError("One of the AI model files was only partly downloaded, so it couldn't be used. "
                       "I've set it up to finish downloading. Click \"Set up AI pictures\" once more and keep "
                       "the window open until it says AI pictures are ready, then click Continue.")
-    if (code != 0 or not os.path.exists(out_path)) and sys.platform == "win32" and not using_cpu() \
-            and GPU_MEMORY_PROBLEM.search(log):
-        if not os.path.exists(CLIP_MARK):
-            # first, keep only the text part on the processor and the painting on the graphics chip
-            try:
-                with open(CLIP_MARK, "w", encoding="utf-8") as f:
-                    f.write("The text part of the AI runs on the processor because the graphics chip is small. Delete this file to undo.\n")
-            except OSError:
-                pass
-            code, log, cmd = attempt(["--clip-on-cpu"])
-        if (code != 0 or not os.path.exists(out_path)) and GPU_MEMORY_PROBLEM.search(log):
+    if failed() and not low:
+        # usually the computer ran out of memory (graphics or normal): try again smaller and lighter
+        code, log, cmd = attempt(LOW_FLAGS, "fast")
+        if not failed():
+            _remember_low_memory()
+    if failed() and sys.platform == "win32" and not using_cpu() and (GPU_MEMORY_PROBLEM.search(log) or memory != "auto"
+                                                                    or low_memory_remembered()):
+        try:
             switch_to_cpu()  # still too big for the graphics chip: use the processor instead
-            code, log, cmd = attempt()
-    if code != 0 or not os.path.exists(out_path):
+            code, log, cmd = attempt(LOW_FLAGS, "fast")
+        except AIError:
+            pass
+    if failed():
         try:  # keep the whole report so it can be sent to Claude
             with open(os.path.join(AI_DIR, "last_error.log"), "w", encoding="utf-8") as f:
                 f.write(f"exit code: {code}\ncommand: {' '.join(cmd)}\n\n{log}")
         except OSError:
             pass
         lines = [l.strip() for l in log.strip().splitlines() if l.strip()]
-        raise AIError(f"The image program stopped (code {code}). Last lines of its report: "
+        raise AIError(f"The image program stopped (code {code}), even in low-memory mode. Last lines of its report: "
                       + " | ".join(lines[-6:])[:700] + "  (Full report saved as ai\\last_error.log)")
     _remember(prompt, quality, out_path)
     return False

@@ -1,5 +1,5 @@
 """Offline tests: no network, no Ollama. Run with:  python -m unittest discover tests"""
-import os, sys, tempfile, time, unittest
+import json, os, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SHORTS_SETTINGS_DIR", tempfile.mkdtemp())
@@ -303,6 +303,90 @@ class VoiceTests(unittest.TestCase):
         finally:
             sm.synth, sm.offline_voice, sm.time.sleep = old
             sm._ONLINE_DOWN.update(until=0, upgraded=False)
+
+
+class PictureTests(unittest.TestCase):
+    def setUp(self):
+        import ai_images
+        self.ai = ai_images
+        self.saved = (ai_images.find_sd_cli, ai_images.ai_ready, ai_images._run, ai_images.check_supported,
+                      ai_images.LOW_MARK, ai_images.CACHE_DIR, ai_images.AI_DIR)
+        d = tempfile.mkdtemp()
+        ai_images.find_sd_cli = lambda: os.path.join(d, "sd-cli")
+        ai_images.ai_ready = lambda: True
+        ai_images.check_supported = lambda: None
+        ai_images.LOW_MARK = os.path.join(d, "low.txt")
+        ai_images.CACHE_DIR = os.path.join(d, "cache")
+        ai_images.AI_DIR = d
+        self.dir = d
+
+    def tearDown(self):
+        (self.ai.find_sd_cli, self.ai.ai_ready, self.ai._run, self.ai.check_supported,
+         self.ai.LOW_MARK, self.ai.CACHE_DIR, self.ai.AI_DIR) = self.saved
+
+    def test_crash_retries_in_low_memory_and_remembers(self):
+        calls = []
+
+        def fake_run(cmd, cwd, progress):
+            calls.append(cmd)
+            if "--vae-on-cpu" in cmd:
+                open(cmd[cmd.index("-o") + 1], "wb").write(b"png")
+                return 0, "ok"
+            return 1, "[INFO] using VAE for encoding / decoding"
+        self.ai._run = fake_run
+        out = os.path.join(self.dir, "a.png")
+        self.assertFalse(self.ai.generate_image("a red fox", out, "standard"))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][calls[1].index("-W") + 1], "384")   # smaller picture on the retry
+        self.assertTrue(self.ai.low_memory_remembered())
+        calls.clear()
+        self.ai.generate_image("a blue fox", os.path.join(self.dir, "b.png"), "standard")
+        self.assertEqual(len(calls), 1)                                # goes straight to low memory now
+        self.assertIn("--clip-on-cpu", calls[0])
+
+    def test_failed_pictures_never_stop_the_video(self):
+        self.ai._run = lambda cmd, cwd, progress: (1, "crash")
+        warnings, state = [], {}
+        say = lambda p, m: None
+        for i in range(3):
+            self.assertIsNone(sm.ai_visual(i, 3, {"narration": "x", "visual_query": "fox"}, "look", "standard",
+                                           self.dir, say, 0, warnings, state))
+        self.assertEqual(state["fails"], 2)          # the third scene didn't even try
+        self.assertEqual(len(warnings), 2)
+
+    def test_openverse_fallback(self):
+        import http.server, threading, io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (600, 900), "red").save(buf, "JPEG")
+        img = buf.getvalue()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.startswith("/v1/images/"):
+                    body = json.dumps({"results": [{"id": "x1", "url": f"http://127.0.0.1:{srv.server_port}/p.jpg",
+                                                    "width": 600, "height": 900}]}).encode()
+                else:
+                    body = img
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        os.environ["OPENVERSE_API_BASE"] = f"http://127.0.0.1:{srv.server_port}"
+        try:
+            used = set()
+            kind, path = sm.openverse_image(["earth rotation"], used, self.dir, 0)
+            self.assertEqual(kind, "image")
+            self.assertTrue(os.path.getsize(path) > 0)
+            self.assertIn(("ov", "x1"), used)
+            self.assertIsNone(sm.openverse_image(["earth rotation"], used, self.dir, 1))   # never the same photo twice
+        finally:
+            del os.environ["OPENVERSE_API_BASE"]
+            srv.shutdown()
 
 if __name__ == "__main__":
     unittest.main()

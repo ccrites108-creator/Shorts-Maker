@@ -736,6 +736,7 @@ class Handler(BaseHTTPRequestHandler):
                             "ollama_model": s["ollama_model"], "version": sm.__version__,
                             "voice": s["voice"], "voices": VOICES, "ai_ready": ai.ai_ready(),
                             "visual_mode": s["visual_mode"], "ai_image_quality": s["ai_image_quality"],
+                            "ai_memory": s.get("ai_memory", "auto"), "ai_low_remembered": ai.low_memory_remembered(),
                             "video_seconds": sm.clamp_seconds(s["video_seconds"]),
                             "image_style": s["image_style"], "intro_button": s["intro_button"],
                             "story_format": s["story_format"], "story_tone": s["story_tone"],
@@ -1120,6 +1121,13 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("ollama_model", "voice", "ai_image_quality", "visual_mode", "image_style"):
             if str(body.get(k, "")).strip():
                 updates[k] = body[k]
+        if body.get("ai_memory") in ai.MEMORY_MODES:
+            updates["ai_memory"] = body["ai_memory"]
+            if body["ai_memory"] == "auto":   # back to normal: forget an earlier automatic switch
+                try:
+                    os.remove(ai.LOW_MARK)
+                except OSError:
+                    pass
         if body.get("story_format") in storylib.STORY_FORMATS:
             updates["story_format"] = body["story_format"]
         if body.get("story_tone") in storylib.TONES:

@@ -532,6 +532,15 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       </div>
       <select id="squality" hidden><option value="fast">Fast</option><option value="standard">Standard</option><option value="high">High</option></select>
     </div>
+    <div class="field">
+      <label for="aimem">Graphics memory (AI pictures)</label>
+      <select id="aimem">
+        <option value="auto">Automatic: normal, and switches to low memory by itself if a picture crashes</option>
+        <option value="low">Low memory: smaller pictures, fits 4 to 8 GB graphics cards</option>
+        <option value="cpu">Processor only: no graphics card, slowest</option>
+      </select>
+      <div class="hint" id="aimemHint">If the picture program stops with an error, pick Low memory. If a picture still fails, the video uses a free photo instead, so it always finishes.</div>
+    </div>
     <div id="saiSetup" class="notice" hidden>
       AI pictures need a one-time download (about 7 GB) of open-source software and models.
       Keep this window open while it downloads. If it stops, click the button again and it continues.
@@ -752,6 +761,8 @@ async function loadSettings() {
   $('voice').value = s.voice;
   $('mode').value = (!s.has_key && !s.has_pixabay_key && s.ai_ready) ? 'ai_images' : s.visual_mode;
   $('quality').value = s.ai_image_quality;
+  $('aimem').value = s.ai_memory || 'auto';
+  if (s.ai_low_remembered && (s.ai_memory || 'auto') === 'auto') $('aimemHint').textContent = 'A picture crashed earlier, so low-memory mode is already being used on this computer.';
   $('intro').value = s.intro_button || 'subscribe';
   $('length').value = s.video_seconds || 45;
   $('imgstyle').innerHTML = '<option value="auto">Auto</option>' + (s.image_styles || []).map(x => `<option value="${x[0]}">${x[1]}</option>`).join('');
@@ -788,6 +799,7 @@ function updateMode() {
 }
 $('mode').onchange = updateMode;
 $('smode').onchange = () => { $('mode').value = $('smode').value; updateMode(); };
+$('aimem').onchange = () => api('/api/settings', {ai_memory: $('aimem').value}).then(() => { $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500); });
 $('squality').onchange = () => { $('quality').value = $('squality').value; syncSegs(); };
 $('simgstyle').onchange = () => { $('imgstyle').value = $('simgstyle').value; };
 $('imgstyle').onchange = () => { $('simgstyle').value = $('imgstyle').value; };
