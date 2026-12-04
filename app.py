@@ -22,9 +22,15 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+import base64
+import io
+
 import ai_images as ai
+import shop as shoplib
 import shorts_maker as sm
 import story as storylib
+import town as townlib
+import updater
 from ui import PAGE
 
 PORT = int(os.environ.get("SHORTS_PORT", "8765"))
@@ -43,7 +49,7 @@ VOICES = [
     ("en-GB-SoniaNeural", "Sonia (UK, female)"),
 ]
 
-BUSY = "Something is already running. Please wait for it to finish."
+BUSY = "Something is already running (maybe an agent in Agent Town). Please wait for it to finish, or pause autopilot in the Town."
 
 
 # --------------------------------------------------------------------------- background jobs
@@ -52,10 +58,88 @@ class Busy(Exception):
     pass
 
 
+# --------------------------------------------------------------------------- live updates
+# The app checks GitHub every couple of minutes while it is open. When there's a new version it waits until
+# nothing is being made, swaps in the new files and restarts itself in the same window. The open page notices
+# and refreshes, so you never have to close anything.
+
+RESTART_CODE = 75   # tells the little supervisor process "start me again, I've just been updated"
+UPDATE_EVERY = max(30, int(os.environ.get("SHORTS_UPDATE_EVERY", "120")))
+BUILD = updater.current_version() or f"local-{int(time.time())}"
+UPDATE = {"pending": False, "state": "idle", "message": "", "checked": 0}
+SERVER = {"httpd": None}
+UPDATE_LOCK = threading.Lock()
+
+
+def jobs_running():
+    with LOCK:
+        return any(j["state"] == "running" for j in JOBS.values())
+
+
+def check_for_update(force=False):
+    """Look for a new version and, if there is one, install it and restart. Returns a short status."""
+    if not UPDATE_LOCK.acquire(blocking=False):
+        return "Already checking."
+    try:
+        UPDATE["checked"] = time.time()
+        latest = updater.latest_version()
+        if not latest:
+            UPDATE["message"] = "Couldn't reach GitHub to check for updates. Will try again soon."
+            return UPDATE["message"]
+        if latest == updater.current_version():
+            UPDATE["message"] = "You have the newest version."
+            return UPDATE["message"]
+        UPDATE.update(pending=True, state="waiting", message="A new version is ready. Installing it as soon as the current video is finished.")
+        while jobs_running():   # never cut a video off halfway
+            time.sleep(3)
+        UPDATE.update(state="installing", message="Installing the new version...")
+        try:
+            changed = updater.update(latest, live=True)
+        except Exception as err:
+            UPDATE.update(pending=False, state="idle", message=f"The update didn't download ({err}). Will try again soon.")
+            return UPDATE["message"]
+        if changed is None:
+            UPDATE.update(pending=False, state="idle", message="The update didn't download. Will try again soon.")
+            return UPDATE["message"]
+        if "requirements.txt" in changed:
+            subprocess.call([sys.executable, "-m", "pip", "install", "-q", "-r", os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")])
+        if not any(n.endswith(".py") or n == "requirements.txt" for n in changed):
+            UPDATE.update(pending=False, state="idle", message="Updated (no restart needed).")
+            return UPDATE["message"]
+        if not os.environ.get("SHORTS_SUPERVISED"):
+            UPDATE.update(pending=False, state="idle", message="A new version was installed. Close and reopen Shorts Maker to use it.")
+            return UPDATE["message"]
+        UPDATE.update(state="restarting", message="Restarting with the new version...")
+        print(f"\nInstalled an update ({len(changed)} file(s)). Restarting...\n")
+        threading.Timer(1.0, restart).start()
+        return UPDATE["message"]
+    finally:
+        UPDATE_LOCK.release()
+
+
+def restart():
+    """Quit straight away with RESTART_CODE; the supervisor starts the new version. (The operating system
+    frees the port. Shutting the server down politely first would let the program end with a normal exit
+    code before this one, and then it wouldn't come back.)"""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(RESTART_CODE)
+
+
+def update_loop():
+    time.sleep(20)
+    while True:
+        try:
+            check_for_update()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(UPDATE_EVERY)
+
+
 def start_job(kind, target, *args, message="Starting...", pct=1):
     """Run one job at a time in a background thread. Returns the job id (the page polls /api/status)."""
     with LOCK:
-        if any(j["state"] == "running" for j in JOBS.values()):
+        if UPDATE["pending"] or any(j["state"] == "running" for j in JOBS.values()):
             raise Busy()
         job_id = uuid.uuid4().hex[:8]
         JOBS[job_id] = {"state": "running", "kind": kind, "pct": pct, "message": message}
@@ -162,6 +246,262 @@ def run_series_plan(job_id, topic, parts, fmt, tone, bible):
     guarded(job, work)
 
 
+def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style):
+    """TikTok Shop: make one video per format for the same product, one after the other."""
+    job = JOBS[job_id]
+    total = len(formats)
+
+    def work():
+        made, problems = [], []
+        for n, fmt in enumerate(formats):
+            name = shoplib.SHOP_FORMATS[fmt]["name"]
+            prefix = f"Video {n + 1} of {total} ({name}): " if total > 1 else ""
+
+            def progress(pct, msg, n=n, prefix=prefix):
+                if pct is not None:
+                    job["pct"] = int((n * 100 + pct) / total)
+                job["message"] = prefix + msg
+            story = storylib.normalize({"shop": {"format": fmt, "cta": cta, "product": product}})
+            try:
+                result = sm.make_video(product["name"], "", "ollama", progress, fake_audio=FAKE_AUDIO, visual_mode=mode,
+                                       steps=lambda items: job.update(steps=items), seconds=seconds,
+                                       image_style=image_style, story=story)
+            except sm.PipelineError as err:
+                if total == 1:
+                    raise
+                problems.append(f"{name}: {err}")
+                continue
+            made.append({"name": result["name"], "title": result["title"], "description": result["description"]})
+            job["made"] = list(made)
+        if not made:
+            raise sm.PipelineError("None of the videos could be made.\n\n" + "\n".join(problems))
+        last = made[-1]
+        job.update(state="done", pct=100, message=f"Done! Made {len(made)} video(s).", result={
+            "name": last["name"], "title": last["title"], "description": last["description"],
+            "videos": made, "warnings": problems})
+    guarded(job, work)
+
+
+def save_photos(product, images):
+    """Store the photos the page sent (data: URLs) as clean JPEGs. Replaces the product's old photos."""
+    from PIL import Image
+    folder = shoplib.photo_dir(sm.SETTINGS_DIR, product["id"])
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):
+        if old.endswith(".jpg"):
+            os.remove(os.path.join(folder, old))
+    names = []
+    for raw in images[:shoplib.MAX_PHOTOS]:
+        if not isinstance(raw, str) or "," not in raw:
+            continue
+        try:
+            img = Image.open(io.BytesIO(base64.b64decode(raw.split(",", 1)[1], validate=False)))
+            img = img.convert("RGB")
+            img.thumbnail((2000, 2000))
+        except Exception:
+            continue
+        name = f"{len(names) + 1}.jpg"
+        img.save(os.path.join(folder, name), quality=90)
+        names.append(name)
+    product["photos"] = names
+    return product
+
+
+def shop_products():
+    items = shoplib.load_products(sm.SETTINGS_DIR)
+    for p in items:
+        p["photo_urls"] = [f"/shop-photo/{p['id']}/{n}" for n in p["photos"]]
+    return items
+
+
+# --------------------------------------------------------------------------- agent town
+
+TOWN = townlib.Town(sm.SETTINGS_DIR)
+TOWN_PAUSE = {"until": 0}   # after a problem the town waits a little, so it doesn't retry in a tight loop
+
+
+def claim_slot(kind, message):
+    """Take the one-job-at-a-time slot for the town, if it's free. Returns the job id or None."""
+    with LOCK:
+        if UPDATE["pending"] or any(j["state"] == "running" for j in JOBS.values()):
+            return None
+        job_id = uuid.uuid4().hex[:8]
+        JOBS[job_id] = {"state": "running", "kind": kind, "pct": 1, "message": message}
+        return job_id
+
+
+def town_scout_whatif():
+    s = TOWN.data["settings"]["whatif"]
+    room = s["per_day"] - TOWN.made_today("whatif")
+    TOWN.set_live(district="whatif", role="scout", message="Scouting for fresh What if ideas...", pct=5)
+    used = TOWN.used_ideas()
+    prompt = townlib.IDEA_PROMPT.format(niche=s["niche"], count=max(3, room),
+                                        avoid="\n".join(f"- {u}" for u in used[-40:]) or "- (none yet)")
+    top = TOWN.top_performers("whatif")
+    if top:   # the growth agent tells the scout what the audience liked
+        prompt += ("\n\nThese earlier ideas got the most views, so make new ones in a similar spirit (not copies):\n" +
+                   "\n".join(f"- {m['label']}" for m in top))
+    ideas = []
+    for _ in range(3):
+        try:
+            ideas = townlib.clean_ideas(sm._first_json(sm.ask_ollama(prompt, sm.load_settings())), used)
+        except ValueError:
+            ideas = []
+        if ideas:
+            break
+    if not ideas:
+        raise sm.PipelineError("The scout couldn't come up with ideas this time.")
+    ideas = ideas[:max(1, room)]
+    TOWN.remember_ideas(ideas)
+    for idea in ideas:
+        TOWN.add_order("whatif", idea=idea, label=idea, by="auto")
+    TOWN.log("whatif", "scout", f"Found {len(ideas)} new idea(s): " + " / ".join(ideas))
+
+
+def town_scout_shop():
+    products = shoplib.load_products(sm.SETTINGS_DIR)
+    if not products:
+        last = TOWN.data["log"][-1]["text"] if TOWN.data["log"] else ""
+        note = "No products yet. Add one on the TikTok Shop tab and the crew will start."
+        if last != note:
+            TOWN.log("shop", "scout", note)
+        return False
+    best = [f for f, _ in TOWN.format_scores("shop")][:2]   # the growth agent's favourite styles come up more often
+    formats = best + list(shoplib.SHOP_FORMATS)
+    product, fmt = TOWN.next_shop_pick(products, formats)
+    label = f"{product['name']} ({shoplib.SHOP_FORMATS[fmt]['name']})"
+    TOWN.add_order("shop", product_id=product["id"], format=fmt, label=label, by="auto")
+    TOWN.log("shop", "scout", f"Picked the next video: {label}")
+    return True
+
+
+def town_run_order(order, job):
+    district = order["district"]
+    seconds = TOWN.data["settings"][district]["seconds"]
+
+    def progress(pct, msg):
+        if pct is not None:
+            job["pct"] = pct
+        job["message"] = msg
+        TOWN.set_live(role=townlib.role_for(msg), message=msg, pct=job["pct"])
+
+    if district == "whatif":
+        idea, label = order["idea"], order["idea"]
+        story = storylib.normalize({"format": "whatif", "tone": "dramatic", "ending": "follow"})
+    else:
+        product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == order.get("product_id")), None)
+        if not product:
+            TOWN.log(district, "scout", f"Skipped {order.get('label')}: that product was deleted.")
+            return
+        idea, label = product["name"], order.get("label") or product["name"]
+        story = storylib.normalize({"shop": {"format": order.get("format"), "cta": order.get("cta") or "cart",
+                                             "product": product}})
+    TOWN.set_live(district=district, role="writer", message=f"Starting: {label}", pct=2, order=label)
+    TOWN.log(district, "writer", f"Started: {label}")
+    result = sm.make_video(idea, "", "ollama", progress, fake_audio=FAKE_AUDIO, seconds=seconds, story=story)
+    TOWN.set_live(role="publisher", message="Caption ready. Queued for posting.", pct=100)
+    TOWN.log(district, "publisher", f"Finished \"{result['title']}\". Caption and hashtags are ready.", video=result["name"])
+    time.sleep(2)   # let the publisher have their moment on the map
+    TOWN.set_live(role="grower", message="Growth plan: picking a posting time and writing a pinned comment...", pct=100)
+    post_at = TOWN.next_post_slot(district)
+    pinned = growth_comment(district, result["title"])
+    TOWN.record_video(district, result, label, order=order, pinned=pinned, post_at=post_at)
+    when = time.strftime("%a %I:%M %p", time.localtime(post_at)).replace(" 0", " ")
+    TOWN.log(district, "grower", f"Best time to post \"{result['title']}\": {when}. Pinned comment ready: {pinned}")
+    time.sleep(2)
+
+
+def growth_comment(district, title):
+    """A pinned comment that gets replies. Falls back to a solid template if the model can't help."""
+    kind = "What if science and history stories" if district == "whatif" else "useful product finds"
+    try:
+        data = sm._first_json(sm.ask_ollama(townlib.PINNED_PROMPT.format(title=title, kind=kind), sm.load_settings()))
+        text = " ".join(str(data.get("comment") or "").split()).strip('"')
+        if 4 <= len(text.split()) <= 40 and "#" not in text:
+            return text
+    except Exception:
+        pass
+    return townlib.PINNED_FALLBACK[district]
+
+
+def growth_follow_ups(district):
+    """When a video does far better than usual, the growth agent orders a Part 2 while the topic is hot."""
+    for m in TOWN.winners(district):
+        o = m.get("order") or {}
+        if district == "whatif" and o.get("idea"):
+            idea = f"Part 2 of: {o['idea']} Go deeper into what happens next, with new details."
+            TOWN.add_order("whatif", idea=idea, label="Part 2: " + o["idea"], by="growth")
+        elif district == "shop" and o.get("product_id"):
+            fmt = next((f for f in shoplib.SHOP_FORMATS if f != o.get("format")), shoplib.DEFAULT_FORMAT)
+            TOWN.add_order("shop", product_id=o["product_id"], format=fmt, by="growth",
+                           label=f"Follow-up: {m['label']} ({shoplib.SHOP_FORMATS[fmt]['name']})")
+        else:
+            continue
+        TOWN.mark_followed_up(m["name"])
+        TOWN.log(district, "grower", f"\"{m['title']}\" is a hit ({m['stats']['views']:,} views). Ordered a follow-up while it's hot.")
+
+
+def town_tick():
+    """One step of the town: run the next order, or let a scout on autopilot find more work."""
+    if time.time() < TOWN_PAUSE["until"]:
+        return
+    order = TOWN.next_order()
+    if not order:
+        for district in townlib.DISTRICTS:
+            s = TOWN.data["settings"][district]
+            if s["autopilot"] and TOWN.room_today(district) and not TOWN.waiting(district):
+                job_id = claim_slot("town", "Scouting...")
+                if not job_id:
+                    return
+                try:
+                    if district == "whatif":
+                        town_scout_whatif()
+                    else:
+                        town_scout_shop()
+                    JOBS[job_id].update(state="done", pct=100, message="Scouted.")
+                except Exception as err:   # keep the town alive whatever happens
+                    JOBS[job_id].update(state="error", message=str(err))
+                    TOWN.log(district, "scout", f"Problem: {err} Trying again in 2 minutes.")
+                    TOWN_PAUSE["until"] = time.time() + 120
+                finally:
+                    TOWN.set_live(district=None, role=None, message="", pct=0, order=None)
+                return
+        return
+    job_id = claim_slot("town", "An agent is working...")
+    if not job_id:
+        with TOWN.lock:   # someone is using the page: put the order back and try again later
+            TOWN.data["queue"].insert(0, order)
+            TOWN.save()
+        return
+    try:
+        town_run_order(order, JOBS[job_id])
+        JOBS[job_id].update(state="done", pct=100, message="Done!")
+    except Exception as err:
+        if not isinstance(err, (sm.PipelineError, ai.AIError)):
+            traceback.print_exc()
+        JOBS[job_id].update(state="error", message=str(err))
+        tries = int(order.get("tries", 0)) + 1
+        again = tries < 2
+        TOWN.log(order["district"], townlib.role_for(TOWN.live.get("message")),
+                 f"Problem with {order.get('label')}: {err}" + (" Trying again in 2 minutes." if again else " Skipped it."))
+        if again:   # one more try later (finished scenes are kept, so it picks up where it stopped)
+            with TOWN.lock:
+                TOWN.data["queue"].insert(0, dict(order, tries=tries))
+                TOWN.save()
+            TOWN_PAUSE["until"] = time.time() + 120
+    finally:
+        TOWN.set_live(district=None, role=None, message="", pct=0, order=None)
+
+
+def town_loop():
+    while True:
+        time.sleep(3)
+        try:
+            town_tick()
+        except Exception:
+            traceback.print_exc()
+
+
 # --------------------------------------------------------------------------- helpers
 
 def list_videos():
@@ -234,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.send_json({"id": start_job(kind, target, *args, message=message, pct=pct)})
         except Busy:
-            self.send_json({"error": BUSY}, 409)
+            self.send_json({"error": "Installing an update. Try again in a few seconds." if UPDATE["pending"] else BUSY}, 409)
 
     def send_file(self, path, ctype, download_name=None):
         size = os.path.getsize(path)
@@ -305,6 +645,24 @@ class Handler(BaseHTTPRequestHandler):
                             "image_styles": [[k, v[0]] for k, v in sm.IMAGE_STYLES.items()]})
         elif url.path == "/api/story-options":
             self.send_json(story_options())
+        elif url.path == "/api/ping":
+            self.send_json({"build": BUILD, "update": {k: UPDATE[k] for k in ("state", "message", "checked")},
+                            "live_updates": bool(os.environ.get("SHORTS_SUPERVISED")), "every": UPDATE_EVERY})
+        elif url.path == "/api/town":
+            self.send_json(TOWN.snapshot())
+        elif url.path == "/api/shop/options":
+            self.send_json({"formats": [{"key": k, "name": v["name"], "tagline": v["tagline"], "beats": v["beats"]}
+                                        for k, v in shoplib.SHOP_FORMATS.items()],
+                            "ctas": [{"key": k, "name": v[0]} for k, v in shoplib.CTAS.items()]})
+        elif url.path == "/api/shop/products":
+            self.send_json({"items": shop_products()})
+        elif url.path.startswith("/shop-photo/"):
+            pid, _, name = url.path[12:].partition("/")
+            path = os.path.join(shoplib.photo_dir(sm.SETTINGS_DIR, pid), name)
+            if storylib.slug_ok(pid) and name in [f"{n}.jpg" for n in range(1, shoplib.MAX_PHOTOS + 1)] and os.path.isfile(path):
+                self.send_file(path, "image/jpeg")
+            else:
+                self.send_error(404)
         elif url.path == "/api/series":
             self.send_json({"items": storylib.load_series(sm.SETTINGS_DIR)})
         elif url.path == "/api/unfinished":
@@ -379,6 +737,34 @@ class Handler(BaseHTTPRequestHandler):
             items = [s for s in storylib.load_series(sm.SETTINGS_DIR) if s.get("id") != sid]
             storylib.save_series(sm.SETTINGS_DIR, items)
             return self.send_json({"ok": True})
+        if route == "/api/update/check":
+            threading.Thread(target=check_for_update, daemon=True).start()
+            return self.send_json({"ok": True})
+        if route == "/api/town/settings":
+            try:
+                return self.send_json({"settings": TOWN.update_settings(str(body.get("district")), body)})
+            except ValueError as err:
+                return self.send_json({"error": str(err)}, 400)
+        if route == "/api/town/order":
+            return self.post_town_order(body)
+        if route == "/api/town/stats":
+            try:
+                entry = TOWN.set_stats(str(body.get("name", "")), body.get("views"), body.get("followers"),
+                                       body.get("posted") if isinstance(body.get("posted"), bool) else None)
+            except ValueError as err:
+                return self.send_json({"error": str(err)}, 404)
+            growth_follow_ups(entry["district"])
+            return self.send_json({"ok": True})
+        if route == "/api/town/remove":
+            TOWN.remove_order(str(body.get("id", "")))
+            return self.send_json({"ok": True})
+        if route == "/api/shop/save":
+            return self.post_shop_save(body)
+        if route == "/api/shop/delete":
+            shoplib.delete_product(sm.SETTINGS_DIR, str(body.get("id", "")))
+            return self.send_json({"ok": True})
+        if route == "/api/shop/generate":
+            return self.post_shop_generate(body)
         if route == "/api/reveal":
             return self.post_reveal(body)
         if route == "/api/delete":
@@ -414,6 +800,56 @@ class Handler(BaseHTTPRequestHandler):
         sm.save_settings(remember)
         self.start("video", run_job, idea, str(body.get("style", "")).strip(), mode, seconds, script,
                    None if image_style == "auto" else image_style, story)
+
+    def post_town_order(self, body):
+        district = body.get("district")
+        if district == "whatif":
+            idea = " ".join(str(body.get("idea", "")).split())[:200]
+            if not idea:
+                return self.send_json({"error": "Type a What if idea first."}, 400)
+            TOWN.add_order("whatif", idea=idea, label=idea, by="you")
+        elif district == "shop":
+            product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == body.get("product_id")), None)
+            if not product:
+                return self.send_json({"error": "Pick a product first (add one on the TikTok Shop tab)."}, 400)
+            fmt = body.get("format") if body.get("format") in shoplib.SHOP_FORMATS else shoplib.DEFAULT_FORMAT
+            TOWN.add_order("shop", product_id=product["id"], format=fmt, by="you",
+                           label=f"{product['name']} ({shoplib.SHOP_FORMATS[fmt]['name']})")
+        else:
+            return self.send_json({"error": "Unknown district."}, 400)
+        TOWN.log(district, "scout", "New order from you: " + TOWN.data["queue"][-1]["label"])
+        self.send_json({"ok": True})
+
+    def post_shop_save(self, body):
+        raw = body.get("product") if isinstance(body.get("product"), dict) else {}
+        old = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == raw.get("id")), None)
+        raw = dict(raw, photos=old["photos"] if old else [])
+        product = shoplib.normalize_product(raw)
+        if not product:
+            return self.send_json({"error": "Type the product's name first."}, 400)
+        if isinstance(body.get("images"), list):
+            save_photos(product, body["images"])
+        shoplib.save_product(sm.SETTINGS_DIR, product)
+        product["photo_urls"] = [f"/shop-photo/{product['id']}/{n}" for n in product["photos"]]
+        self.send_json({"product": product})
+
+    def post_shop_generate(self, body):
+        product = next((p for p in shoplib.load_products(sm.SETTINGS_DIR) if p["id"] == body.get("product_id")), None)
+        if not product:
+            return self.send_json({"error": "Save the product first."}, 400)
+        mode = body.get("mode") if body.get("mode") in ("stock", "ai_images", "mix") else None
+        if mode in ("ai_images", "mix") and not ai.ai_ready():
+            return self.send_json({"error": "AI images aren't set up yet. Click \"Set up AI images\" first."}, 400)
+        try:
+            count = int(body.get("count", 1))
+        except (TypeError, ValueError):
+            count = 1
+        formats = shoplib.formats_for_batch(body.get("format"), count)
+        cta = body.get("cta") if body.get("cta") in shoplib.CTAS else shoplib.DEFAULT_CTA
+        seconds = sm.clamp_seconds(body.get("seconds", 30))
+        image_style = body.get("image_style") if body.get("image_style") in sm.IMAGE_STYLES else None
+        self.start("shop", run_shop_batch, product, formats, cta, mode, seconds, image_style,
+                   message=f"Making {len(formats)} video(s)...")
 
     def post_resume(self, body):
         st = sm.get_unfinished(str(body.get("key", "")))
@@ -473,14 +909,52 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"ok": True})
 
 
+def supervise():
+    """A tiny parent process that keeps the real app running. When the app updates itself it exits with
+    RESTART_CODE and is started again straight away, in the same window, without opening a new browser tab."""
+    first = True
+    while True:
+        env = dict(os.environ, SHORTS_SUPERVISED="1")
+        if not first:
+            env["SHORTS_NO_BROWSER"] = "1"
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--serve"], env=env)
+        try:
+            code = proc.wait()
+        except KeyboardInterrupt:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            return
+        if code != RESTART_CODE:
+            sys.exit(code)
+        first = False
+        time.sleep(0.5)
+
+
 def main():
+    if "--serve" not in sys.argv and not os.environ.get("SHORTS_NO_SUPERVISOR"):
+        return supervise()
+    serve()
+
+
+def serve():
     os.makedirs(sm.OUTPUT_DIR, exist_ok=True)
-    try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:
+    server = None
+    for _ in range(20):   # right after a restart the old copy may need a moment to let go of the port
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            time.sleep(0.5)
+    if not server:
         raise SystemExit(f"Port {PORT} is already in use. Is Shorts Maker already open in another window?")
+    SERVER["httpd"] = server
     url = f"http://localhost:{PORT}"
-    print(f"\nShorts Maker is running at {url}")
+    threading.Thread(target=town_loop, daemon=True).start()
+    if os.environ.get("SHORTS_SUPERVISED") and not os.environ.get("SHORTS_NO_UPDATES"):
+        threading.Thread(target=update_loop, daemon=True).start()
+    print(f"\nShorts Maker is running at {url}" + (f"  (version {BUILD[:7]})" if not BUILD.startswith("local") else ""))
     print("Keep this window open while you use it. Press Ctrl+C (or close the window) to stop.\n")
     if not os.environ.get("SHORTS_NO_BROWSER"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()

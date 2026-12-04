@@ -45,6 +45,7 @@ from PIL import Image, ImageDraw, ImageFont
 import imageio_ffmpeg
 
 import ai_images
+import shop as shoplib
 import story as storylib
 
 __version__ = "2.0.0"
@@ -529,8 +530,13 @@ def apply_story(script, story):
 def generate_script(topic, style, engine, settings, progress, seconds=45, story=None):
     ask = ask_ollama if engine == "ollama" else ask_claude
     plan = length_plan(seconds)
-    base = PROMPT.format(topic=topic, style=f"Style / niche notes: {style}\n" if style else "",
-                         story=storylib.story_block(story), ending=storylib.ending_rule(story), **plan)
+    shop = (story or {}).get("shop")
+    if shop:   # a TikTok Shop product video has its own prompt
+        topic = topic or shop["product"]["name"]
+        base = shoplib.build_prompt(shop, plan, style)
+    else:
+        base = PROMPT.format(topic=topic, style=f"Style / niche notes: {style}\n" if style else "",
+                             story=storylib.story_block(story), ending=storylib.ending_rule(story), **plan)
     prompt, last_reply, last_err = base, "", "no reply"
     for attempt in range(1, 6):  # small models sometimes slip; try up to 5 times
         try:
@@ -539,6 +545,12 @@ def generate_script(topic, style, engine, settings, progress, seconds=45, story=
             spoken = sum(len(sc["narration"].split()) for sc in script["scenes"])
             if spoken < plan["words"] * 0.65 and attempt < 3:  # small models tend to write too little for long videos
                 raise ValueError(f"too short: {spoken} words, need about {plan['words']}")
+            if shop:
+                try:
+                    tags = _first_json(re.sub(r"```(?:json)?", "", last_reply)).get("hashtags")
+                except (ValueError, AttributeError):
+                    tags = None
+                return shoplib.finish_script(sanitize_scenes(script, topic), shop, tags if isinstance(tags, list) else None)
             return apply_story(sanitize_scenes(script, topic), story)
         except (ValueError, KeyError, TypeError, AttributeError) as err:
             last_err = str(err)
@@ -547,7 +559,8 @@ def generate_script(topic, style, engine, settings, progress, seconds=45, story=
                 prompt = (base + "\n\nIMPORTANT: your last answer could not be read (" + last_err +
                           "). Reply with the JSON object only, starting with { and ending with }.")
     try:  # last resort: use the text it wrote even though it wasn't in the right format
-        return script_from_prose(last_reply, topic)
+        prose = script_from_prose(last_reply, topic)
+        return shoplib.finish_script(prose, shop) if shop else prose
     except ValueError:
         pass
     raise PipelineError(f"The AI model couldn't produce a usable script ({last_err}). Click Make my video again, "
@@ -745,6 +758,23 @@ def prepare_photo(src, dst, size=(1620, 2880)):
     img = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1), Image.LANCZOS)
     left, top = (img.width - tw) // 2, (img.height - th) // 2
     img.crop((left, top, left + tw, top + th)).save(dst, quality=92)
+
+
+def prepare_product_photo(src, dst, size=(1620, 2880)):
+    """Show a whole product photo (often square, on white) on a 9:16 frame: a blurred, darker copy fills the
+    background and the full photo sits in the upper middle, clear of the captions."""
+    from PIL import ImageFilter, ImageEnhance
+    img = Image.open(src).convert("RGB")
+    tw, th = size
+    scale = max(tw / img.width, th / img.height)
+    bg = img.resize((int(img.width * scale) + 1, int(img.height * scale) + 1), Image.LANCZOS)
+    left, top = (bg.width - tw) // 2, (bg.height - th) // 2
+    bg = bg.crop((left, top, left + tw, top + th)).filter(ImageFilter.GaussianBlur(60))
+    bg = ImageEnhance.Brightness(bg).enhance(0.55)
+    fit = min(tw * 0.9 / img.width, th * 0.55 / img.height)
+    fg = img.resize((max(1, int(img.width * fit)), max(1, int(img.height * fit))), Image.LANCZOS)
+    bg.paste(fg, ((tw - fg.width) // 2, int(th * 0.40) - fg.height // 2))
+    bg.save(dst, quality=92)
 
 
 def make_shade(path, part=None):
@@ -1266,6 +1296,8 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
         used, clips, warnings = {tuple(u) for u in state.get("used", [])}, [], []
         done_scenes = set(state.get("done", []))
         which = settings.get("intro_button") if settings.get("intro_button") in ("subscribe", "follow", "both") else "subscribe"
+        shop = (story or {}).get("shop")
+        product_photos = shoplib.photo_paths(SETTINGS_DIR, shop["product"]) if shop else []
         kinds = ["subscribe", "follow"] if which == "both" else [which]
         gap, length, click_at = (2.2, 2.2, 1.1) if len(kinds) > 1 else (0, 2.8, 1.4)
         badges = []
@@ -1300,7 +1332,11 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
             duration = audio_seconds(audio) + 0.25
 
             visual = None
-            if mode == "ai_images" or (mode == "mix" and i % 2 == 1):   # in a mix, scenes 2, 4, 6... are AI pictures
+            if product_photos and (i % 2 == 0 or i == len(scenes) - 1):   # hook, every other scene and the call to action show the product
+                prepared = os.path.join(tmp, f"s{i}_product.jpg")
+                prepare_product_photo(product_photos[(i // 2) % len(product_photos)], prepared)
+                visual = ("product", prepared)
+            if not visual and (mode == "ai_images" or (mode == "mix" and i % 2 == 1)):   # in a mix, scenes 2, 4, 6... are AI pictures
                 scene_look = IMAGE_STYLES[scene["style"]][1] if scene.get("style") in IMAGE_STYLES else look
                 visual = ai_visual(i, len(scenes), scene, scene_look, settings["ai_image_quality"],
                                    tmp, say, base + step // 3, warnings, has_stock, (story or {}).get("bible", ""))
@@ -1311,7 +1347,13 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                                    if len(w.strip(".,!?\"'")) > 5}, key=len, reverse=True)[:2]
                 queries = [x for x in dict.fromkeys([q, " ".join(q.split()[:2]), " ".join(keywords), short_idea]) if x.strip()]
                 visual = find_visual(queries, used, settings, tmp, i, need=duration)
-            if visual and visual[0] == "image":
+            if not visual and product_photos:   # no footage found: another product photo beats a plain color
+                prepared = os.path.join(tmp, f"s{i}_product.jpg")
+                prepare_product_photo(product_photos[i % len(product_photos)], prepared)
+                visual = ("product", prepared)
+            if visual and visual[0] == "product":
+                visual = ("image", visual[1])
+            elif visual and visual[0] == "image":
                 prepared = os.path.join(tmp, f"s{i}_photo.jpg")
                 prepare_photo(visual[1], prepared)
                 visual = ("image", prepared)
@@ -1330,10 +1372,10 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
                     render_caption([words[j] for j in chunk], chunk.index(wi), png)
                     caps.append((png, *windows[wi]))
             scene_len = duration
-            if i == 0:  # a short opening line is stretched a little so every intro button gets its full moment
+            if i == 0 and not shop:  # a short opening line is stretched a little so every intro button gets its full moment
                 scene_len = max(duration, max(b["times"][2] for b in badges) + 0.2)
             build_scene(i, visual[0], visual[1], audio, shade, caps, scene_len, clip,
-                        subscribe=subscribe_cards if i == 0 else None)
+                        subscribe=subscribe_cards if i == 0 and not shop else None)   # product videos open on the product
             clips.append(clip)
             done_scenes.add(i)
             state.update(done=sorted(done_scenes), used=[list(u) for u in used], updated=time.time())
@@ -1358,6 +1400,9 @@ def make_video(idea, style="", engine="ollama", progress=None, demo=False, fake_
         f.write(script["title"] + "\n\n" + script["description"] + "\n\n--- script (check the facts!) ---\n")
         for s in scenes:
             f.write(f"- {s['narration']}\n")
+        if shop:
+            f.write(f"\n--- product ---\n{shop['product']['name']}\n{shop['product'].get('link') or ''}\n\n")
+            f.write(shoplib.POSTING_NOTES + "\n")
     say(100, "Done!")
     return {"video": out_path, "name": name + ".mp4", "title": script["title"],
             "description": script["description"], "script": scenes, "warnings": warnings}

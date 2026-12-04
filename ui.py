@@ -11,9 +11,12 @@ PAGE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Shorts Maker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=Space+Grotesk:wght@400;500;600;700&display=swap">
 <style>
-:root{--bg:#0a0c11;--bg2:#10131a;--card:#151a23;--card2:#1b212d;--line:#262e3d;--text:#e9edf5;--muted:#8d97ab;
---accent:#8b6cff;--accent2:#22d3ee;--ok:#34d399;--bad:#fb7185;--warn:#fbbf24;--r:16px;color-scheme:dark}
+:root{--bg:#04050b;--bg2:rgba(6,9,22,.78);--card:rgba(14,19,40,.62);--card2:rgba(28,36,72,.55);--line:rgba(120,150,255,.16);
+--text:#eef2ff;--muted:#8f9bc0;--accent:#a855f7;--accent2:#22e4ff;--pink:#ff3ecf;--ok:#3df5a7;--bad:#ff5c8a;--warn:#ffd23f;
+--r:18px;--glow:0 0 0 1px rgba(34,228,255,.35),0 0 24px rgba(34,228,255,.18);color-scheme:dark}
 *{box-sizing:border-box}
 html{background:var(--bg)}
 body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);
@@ -127,13 +130,150 @@ details>summary{cursor:pointer;font-weight:600}
 footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .grid.solo{grid-template-columns:minmax(0,760px)}
+/* ---------------------------------------------------------------- futuristic theme */
+body{font-family:"Space Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+background:
+ radial-gradient(1000px 600px at 90% -10%,rgba(168,85,247,.22),transparent 60%),
+ radial-gradient(800px 500px at -10% 10%,rgba(34,228,255,.14),transparent 60%),
+ radial-gradient(900px 600px at 50% 120%,rgba(255,62,207,.12),transparent 60%),var(--bg);background-attachment:fixed}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.5;
+background-image:linear-gradient(rgba(120,150,255,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(120,150,255,.06) 1px,transparent 1px);
+background-size:44px 44px;mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 75%)}
+header.top,main,footer{position:relative;z-index:1}
+header.top{background:rgba(4,5,11,.72);border-bottom:1px solid var(--line);box-shadow:0 1px 0 rgba(34,228,255,.08)}
+.brand{font-family:Orbitron,"Space Grotesk",sans-serif;letter-spacing:.06em;font-size:16px;text-transform:uppercase}
+.brand small{display:block;font:500 10px/1 "Space Grotesk",sans-serif;letter-spacing:.3em;color:var(--accent2);margin-top:3px}
+.logo{border-radius:10px;background:conic-gradient(from 210deg,var(--accent2),var(--accent),var(--pink),var(--accent2));box-shadow:0 0 18px rgba(34,228,255,.45);font-family:Orbitron,sans-serif}
+.tab{border-radius:980px;letter-spacing:.02em}
+.tab.on{background:linear-gradient(135deg,rgba(34,228,255,.16),rgba(168,85,247,.2));box-shadow:inset 0 0 0 1px rgba(34,228,255,.45),0 0 18px rgba(34,228,255,.15);color:#fff}
+h1{font-family:Orbitron,"Space Grotesk",sans-serif;font-weight:800;letter-spacing:.01em;font-size:30px;
+background:linear-gradient(90deg,#fff 0%,#bdf6ff 40%,var(--accent2) 70%,var(--pink) 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+h2,h3{letter-spacing:.01em}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 40%),var(--card);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 50px rgba(0,0,0,.35)}
+input,textarea,select{background:var(--bg2);border-color:var(--line)}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent2);box-shadow:var(--glow)}
+.primary{background:linear-gradient(110deg,var(--accent2),var(--accent) 55%,var(--pink));color:#05060d;text-transform:uppercase;letter-spacing:.12em;font-size:15px;
+box-shadow:0 0 28px rgba(34,228,255,.25),0 0 50px rgba(255,62,207,.15)}
+.primary:hover:not(:disabled){filter:brightness(1.12);box-shadow:0 0 34px rgba(34,228,255,.4),0 0 60px rgba(255,62,207,.25)}
+.ghost,.mini{background:rgba(28,36,72,.45)}
+.ghost:hover:not(:disabled),.mini:hover:not(:disabled){border-color:var(--accent2);box-shadow:var(--glow)}
+.seg button,.fcard{background:var(--bg2)}
+.seg button.on,.fcard.on{border-color:var(--accent2);background:linear-gradient(135deg,rgba(34,228,255,.14),rgba(168,85,247,.16));box-shadow:var(--glow)}
+.beatbar .beat.hit,.bar i{background:linear-gradient(90deg,var(--accent2),var(--accent),var(--pink))}
+.progress{border-color:rgba(34,228,255,.5);box-shadow:var(--glow),0 8px 30px rgba(0,0,0,.4);background:var(--card);backdrop-filter:blur(16px)}
+.phone{box-shadow:0 0 0 1px rgba(34,228,255,.3),0 0 40px rgba(34,228,255,.15),0 20px 60px rgba(0,0,0,.6)}
+.grid.wide{grid-template-columns:minmax(0,1fr)}
+.upd{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;display:flex;gap:12px;align-items:center;max-width:calc(100% - 32px);
+padding:12px 16px;border-radius:14px;background:rgba(10,14,32,.92);border:1px solid rgba(34,228,255,.5);box-shadow:var(--glow),0 12px 40px rgba(0,0,0,.5);backdrop-filter:blur(14px);font-size:14px}
+.upd .spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(34,228,255,.25);border-top-color:var(--accent2);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------------------------------------------------------------- agent town */
+.townbar{display:flex;align-items:center;gap:14px;padding:14px 18px;margin-bottom:18px;border-radius:var(--r);border:1px solid var(--line);
+background:linear-gradient(90deg,rgba(34,228,255,.08),rgba(168,85,247,.08),rgba(255,62,207,.06));backdrop-filter:blur(12px)}
+.townbar .pulse{width:12px;height:12px;border-radius:50%;background:var(--muted);flex:none}
+.townbar.on .pulse{background:var(--ok);box-shadow:0 0 0 0 rgba(61,245,167,.6);animation:ping 1.6s infinite}
+@keyframes ping{70%{box-shadow:0 0 0 12px rgba(61,245,167,0)}100%{box-shadow:0 0 0 0 rgba(61,245,167,0)}}
+.townbar .txt{flex:1;min-width:0;font-size:14px}.townbar .txt b{font-weight:600}
+.townbar .bar{width:160px;flex:none}
+.city{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:1000px){.city{grid-template-columns:1fr}}
+.district{--c:var(--accent2);position:relative;border-radius:22px;border:1px solid var(--line);background:var(--card);backdrop-filter:blur(16px);overflow:hidden}
+.district.shop{--c:var(--pink)}
+.district::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+background:linear-gradient(140deg,color-mix(in srgb,var(--c) 70%,transparent),transparent 40%,transparent 60%,color-mix(in srgb,var(--c) 40%,transparent));
+-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px 6px}
+.dhead h2{margin:0;font-family:Orbitron,sans-serif;font-size:17px;letter-spacing:.04em;color:#fff;text-shadow:0 0 18px color-mix(in srgb,var(--c) 70%,transparent)}
+.dhead .t{color:var(--muted);font-size:13px}
+.count{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+.count b{display:block;font:700 24px/1.1 "Space Grotesk",sans-serif;color:var(--c);text-shadow:0 0 14px var(--c)}
+.switch{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;user-select:none;margin-top:8px}
+.switch input{appearance:none;-webkit-appearance:none;width:42px;height:24px;border-radius:24px;background:rgba(120,150,255,.18);position:relative;cursor:pointer;padding:0;border:1px solid var(--line);transition:.2s}
+.switch input::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#cfd6f5;transition:.2s}
+.switch input:checked{background:var(--c);box-shadow:0 0 14px var(--c)}
+.switch input:checked::after{left:20px;background:#fff}
+.plot{position:relative;margin:8px 14px 14px;aspect-ratio:16/10;border-radius:16px;overflow:hidden;
+background:radial-gradient(ellipse at 50% 120%,color-mix(in srgb,var(--c) 22%,transparent),transparent 65%),linear-gradient(180deg,rgba(4,6,16,.9),rgba(8,12,30,.9))}
+.plot .floor{position:absolute;left:-30%;right:-30%;bottom:-10%;height:75%;transform:perspective(420px) rotateX(62deg);transform-origin:bottom;
+background-image:linear-gradient(color-mix(in srgb,var(--c) 30%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--c) 30%,transparent) 1px,transparent 1px);
+background-size:38px 38px;animation:floor 6s linear infinite;mask-image:linear-gradient(transparent,#000 40%)}
+@keyframes floor{to{background-position:0 38px}}
+.plot .sky{position:absolute;inset:0 0 45% 0;background:
+ linear-gradient(transparent 85%,color-mix(in srgb,var(--c) 18%,transparent)),
+ repeating-linear-gradient(90deg,transparent 0 22px,rgba(255,255,255,.035) 22px 24px)}
+.skyline{position:absolute;left:0;right:0;top:12%;height:34%;display:flex;align-items:flex-end;gap:3px;padding:0 6px;opacity:.55}
+.skyline i{flex:1;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 35%,#0b1030),#0a0e24);border-top:1px solid color-mix(in srgb,var(--c) 60%,transparent);
+background-image:radial-gradient(circle,rgba(255,255,255,.5) 1px,transparent 1.5px);background-size:7px 9px}
+.plot svg.route{position:absolute;inset:0;width:100%;height:100%}
+.route path{fill:none;stroke:color-mix(in srgb,var(--c) 45%,transparent);stroke-width:.6;stroke-dasharray:1.6 1.4}
+.district.busy .route path{stroke:var(--c);animation:flow 1s linear infinite;filter:drop-shadow(0 0 1.5px var(--c))}
+@keyframes flow{to{stroke-dashoffset:-3}}
+.station{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;width:17%}
+.handle{font-size:12px;color:var(--c);font-weight:600;margin-top:2px}
+.stats{display:flex;gap:14px;margin-top:6px;font-size:12px;color:var(--muted)}.stats b{color:#fff;font-size:14px}
+.plan{border:1px solid var(--line);border-radius:12px;background:var(--bg2);margin-bottom:6px}
+.plan summary{display:flex;gap:8px;align-items:center;padding:8px 10px;font-weight:500;font-size:13px;list-style:none}
+.plan summary::-webkit-details-marker{display:none}
+.plan summary>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chipx{font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:980px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.chipx.posted{color:#05060d;background:var(--ok);border-color:var(--ok)}
+.chipx.time{color:var(--c);border-color:color-mix(in srgb,var(--c) 50%,transparent)}
+.plan .pb{padding:0 10px 10px;display:grid;gap:8px;font-size:13px}
+.plan .pin{background:rgba(255,255,255,.04);border-left:2px solid var(--c);padding:6px 9px;border-radius:6px}
+.plan .row input{width:96px;padding:6px 9px}
+.bldg{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;font-size:20px;
+background:linear-gradient(160deg,rgba(255,255,255,.12),rgba(255,255,255,.02));border:1px solid color-mix(in srgb,var(--c) 45%,transparent);
+box-shadow:inset 0 0 14px color-mix(in srgb,var(--c) 25%,transparent);transition:.3s;backdrop-filter:blur(4px)}
+.station .lbl{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);text-align:center}
+.station.working .bldg{border-color:var(--c);box-shadow:0 0 22px var(--c),inset 0 0 18px color-mix(in srgb,var(--c) 45%,transparent);transform:translateY(-3px) scale(1.06)}
+.station.working .lbl{color:#fff}
+.agent{position:absolute;transform:translate(-50%,0);display:flex;flex-direction:column;align-items:center;transition:left 1.4s cubic-bezier(.4,.1,.2,1),top 1.4s cubic-bezier(.4,.1,.2,1);z-index:2}
+.agent svg{width:30px;height:34px;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--c) 70%,transparent))}
+.agent.idle svg{animation:bob 2.6s ease-in-out infinite;opacity:.8}
+.agent.ready svg{animation:bob 1.6s ease-in-out infinite}
+.agent.working svg{animation:work .5s ease-in-out infinite alternate}
+@keyframes bob{50%{transform:translateY(-4px)}}
+@keyframes work{to{transform:translateY(-3px) rotate(4deg)}}
+.agent .nm{font-size:10px;font-weight:700;color:#fff;background:rgba(4,6,16,.7);border:1px solid var(--line);padding:0 6px;border-radius:6px;margin-top:1px}
+.bubble{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);width:max-content;max-width:180px;font-size:11px;line-height:1.3;
+background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10px;box-shadow:0 0 18px color-mix(in srgb,var(--c) 70%,transparent);z-index:3}
+.bubble::after{content:"";position:absolute;top:100%;left:50%;margin-left:-5px;border:5px solid transparent;border-top-color:rgba(255,255,255,.95)}
+.dbody{padding:0 20px 18px;display:grid;gap:12px}
+.dbody .lab{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.queue{display:flex;flex-direction:column;gap:6px}
+.qi{display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 10px;border-radius:10px;background:var(--bg2);border:1px solid var(--line)}
+.qi span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qi em{font-style:normal;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--c)}
+.qi button{background:none;border:0;color:var(--muted);padding:0 2px}
+.order{display:flex;gap:8px;flex-wrap:wrap}.order input,.order select{flex:1;min-width:140px;padding:9px 12px}
+.order .ghost{flex:none}
+.made a{display:block;font-size:13px;padding:5px 0;color:var(--text);text-decoration:none;border-bottom:1px dashed var(--line)}
+.made a:hover{color:var(--c)}
+.dset{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--muted)}
+.dset input{width:auto;padding:6px 10px}.dset input[type=number]{width:70px}
+.feed{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.fe{display:grid;grid-template-columns:56px 10px 1fr;gap:10px;align-items:baseline;font-size:13px;padding:6px 4px;border-bottom:1px solid rgba(120,150,255,.07)}
+.fe time{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.fe i{width:8px;height:8px;border-radius:50%;background:var(--accent2);box-shadow:0 0 8px var(--accent2)}
+.fe.shop i{background:var(--pink);box-shadow:0 0 8px var(--pink)}
+.fe a{color:var(--accent2);cursor:pointer}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#fff}
+.prods{display:flex;gap:8px;flex-wrap:wrap}
+.prod{display:flex;align-items:center;gap:6px;background:var(--bg2);border:1px solid var(--line);border-radius:980px;padding:4px 6px 4px 12px;font-size:14px}
+.prod.on{border-color:var(--accent)}
+.prod button{background:none;border:0;color:var(--text);font:inherit;padding:2px}
 </style>
 </head>
 <body>
 <header class="top"><div class="in">
-  <div class="brand"><span class="logo">S</span>Shorts Maker</div>
+  <div class="brand"><span class="logo">S</span><span>Shorts Maker<small>Agent Town</small></span></div>
   <nav class="tabs" role="tablist">
-    <button class="tab on" data-tab="create" role="tab">Create</button>
+    <button class="tab on" data-tab="town" role="tab">Agent Town</button>
+    <button class="tab" data-tab="create" role="tab">Create</button>
+    <button class="tab" data-tab="shop" role="tab">TikTok Shop</button>
     <button class="tab" data-tab="series" role="tab">Series</button>
     <button class="tab" data-tab="library" role="tab">Library</button>
     <button class="tab" data-tab="settings" role="tab">Settings</button>
@@ -152,8 +292,21 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40p
 <div class="grid">
 <div class="main">
 
+<!-- ======================= AGENT TOWN ======================= -->
+<section class="panel" id="tab-town" hidden>
+  <h1>Agent Town</h1>
+  <p class="sub">Each district has its own crew of AI agents. Switch on autopilot and they find ideas, write, voice, edit and caption videos on their own, a few a day.</p>
+  <div class="townbar" id="townbar"><span class="pulse"></span><div class="txt" id="townTxt">The town is quiet.</div><div class="bar"><i id="townFill"></i></div></div>
+  <div class="city" id="city"></div>
+  <div class="card" style="margin-top:18px">
+    <h2>Town activity</h2>
+    <div class="feed" id="feed"><div class="hint">Nothing has happened yet. Switch on autopilot in a district, or order a video.</div></div>
+    <div class="hint" style="margin-top:10px">Agents use the picture and voice choices from the Create tab and Settings. Only one video is made at a time, so the districts take turns. Everything runs on your computer for free.</div>
+  </div>
+</section>
+
 <!-- ======================= CREATE ======================= -->
-<section class="panel" id="tab-create">
+<section class="panel" id="tab-create" hidden>
   <h1>Tell a story in 60 seconds</h1>
   <p class="sub">Type an idea. Pick how it should be told. Get a finished vertical video with a voice, pictures and captions.</p>
 
@@ -263,6 +416,49 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40p
   </div>
 </section>
 
+<!-- ======================= TIKTOK SHOP ======================= -->
+<section class="panel" id="tab-shop" hidden>
+  <h1>TikTok Shop videos</h1>
+  <p class="sub">Add a product once. Get several different sales videos for it, each with a caption and hashtags ready to paste.</p>
+  <div class="card" id="prodCard" hidden>
+    <span class="lab">Your products</span>
+    <div class="prods" id="prods"></div>
+  </div>
+  <div class="card">
+    <div class="field"><label for="pname">Product name</label>
+      <input id="pname" maxlength="120" placeholder="e.g. Portable mini blender, USB rechargeable"></div>
+    <div class="field"><label for="pfeat">Features (one per line)</label>
+      <textarea id="pfeat" placeholder="Blends smoothies in 30 seconds&#10;Charges with USB-C&#10;Fits in a cup holder&#10;Rinses clean in seconds"></textarea>
+      <div class="hint">Copy these from the product listing. The script only uses what you put here, so it never makes things up.</div></div>
+    <div class="row" style="gap:12px;align-items:flex-start">
+      <div class="field" style="flex:1;min-width:160px"><label for="pprice">Price (optional)</label><input id="pprice" maxlength="40" placeholder="e.g. $24.99"></div>
+      <div class="field" style="flex:2;min-width:200px"><label for="paud">Who it's for (optional)</label><input id="paud" maxlength="160" placeholder="e.g. gym-goers and busy commuters"></div>
+    </div>
+    <div class="field"><label for="plink">Product link (optional)</label><input id="plink" maxlength="300" placeholder="Your TikTok Shop or affiliate link"></div>
+    <div class="field"><label for="pphotos">Product photos (up to 6)</label>
+      <input id="pphotos" type="file" accept="image/*" multiple>
+      <div class="hint">Shown in the hook, every other scene and the ending. Stock clips (or AI pictures) fill the rest, using your choice on the Create tab.</div>
+      <div class="thumbs" id="pthumbs"></div></div>
+    <div class="field"><span class="lab">Video style</span><div class="formats" id="shopFormats"></div><select id="shopFormat" hidden></select></div>
+    <div class="field"><span class="lab">How should it end?</span><div class="seg" id="ctaSeg" data-for="shopCta"></div><select id="shopCta" hidden></select></div>
+    <div class="field"><span class="lab">How many videos?</span>
+      <div class="seg" data-for="shopCount">
+        <button type="button" data-v="1">1<small>The style above</small></button>
+        <button type="button" data-v="3">3<small>Different styles</small></button>
+        <button type="button" data-v="6">6<small>A week of posts</small></button>
+      </div>
+      <select id="shopCount" hidden><option>1</option><option selected>3</option><option>6</option></select></div>
+    <div class="field">
+      <label for="plength">Length <span id="plengthVal" style="font-weight:600">30 seconds</span></label>
+      <input type="range" id="plength" min="30" max="60" step="5" value="30">
+      <div class="hint">Product videos work best short: 30 to 45 seconds.</div>
+    </div>
+    <button class="primary needs-idle" id="shopGo">Make my product videos</button>
+    <div id="shopDone" class="notice" hidden style="margin-top:16px"></div>
+    <div class="hint" style="margin-top:12px">When you post: turn on TikTok's <b>AI-generated content</b> label, and add the product through TikTok Shop (or turn on the paid partnership label) if you earn from it. Read every script so it matches the listing.</div>
+  </div>
+</section>
+
 <!-- ======================= SERIES ======================= -->
 <section class="panel" id="tab-series" hidden>
   <h1>Multi-part series</h1>
@@ -351,6 +547,13 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40p
     <span class="hint" id="saved" style="margin-left:10px"></span>
   </div>
   <div class="card">
+    <h2>Updates</h2>
+    <div class="about">
+      <div id="updInfo">Checking...</div>
+      <div><button class="ghost" id="updCheck" type="button">Check for updates now</button> <span class="hint" id="updMsg"></span></div>
+    </div>
+  </div>
+  <div class="card">
     <h2>About</h2>
     <div class="about">
       <div>Shorts Maker is free and open source (MIT license). It updates itself when you open it.</div>
@@ -387,6 +590,7 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:10px 20px 40p
 </div>
 </main>
 <footer>Shorts Maker · open source · MIT</footer>
+<div class="upd" id="upd" hidden><span class="spin"></span><span id="updTxt"></span><button class="mini" id="updBtn" hidden>Refresh now</button></div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -414,10 +618,14 @@ const setError = t => { $('error').textContent = t || ''; };
 function openTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
   document.querySelectorAll('.panel').forEach(p => p.hidden = p.id !== 'tab-' + name);
-  $('side').hidden = name === 'settings';
+  $('side').hidden = name === 'settings' || name === 'town';
   document.querySelector('.grid').classList.toggle('solo', name === 'settings');
+  document.querySelector('.grid').classList.toggle('wide', name === 'town');
+  clearInterval(townTimer); townTimer = null;
+  if (name === 'town') { loadTown(); townTimer = setInterval(loadTown, 2000); }
   if (name === 'library') loadVideos();
   if (name === 'series') loadSeries();
+  if (name === 'shop') loadShop();
   try { location.hash = name; } catch (e) {}
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => openTab(t.dataset.tab));
@@ -426,7 +634,8 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => openTab(t.datas
 function syncSegs() {
   document.querySelectorAll('.seg').forEach(seg => [...seg.children].forEach(
     b => b.classList.toggle('on', b.dataset.v === $(seg.dataset.for).value)));
-  document.querySelectorAll('.fcard').forEach(c => c.classList.toggle('on', c.dataset.v === $('sformat').value));
+  document.querySelectorAll('#formats .fcard').forEach(c => c.classList.toggle('on', c.dataset.v === $('sformat').value));
+  document.querySelectorAll('#shopFormats .fcard').forEach(c => c.classList.toggle('on', c.dataset.v === $('shopFormat').value));
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('.seg button');
@@ -597,6 +806,12 @@ async function poll(id) {
     }
     show(r.name, r.title, r.description);
     setError((r.warnings || []).join('\n\n'));
+    if (s.kind === 'shop') {
+      const n = (r.videos || []).length;
+      $('shopDone').hidden = false;
+      $('shopDone').textContent = n > 1 ? `Made ${n} videos. The last one is playing; find them all in Library, each with its own caption.`
+                                        : 'Your video is ready. Copy the description for the caption and hashtags.';
+    }
     loadVideos(); loadSeries();
   } else if (s.state === 'error') {
     finish();
@@ -851,13 +1066,328 @@ async function makePart(s, i) {
   window.scrollTo({top: 0, behavior: 'smooth'});
 }
 
+// ------------------------------------------------------------ tiktok shop
+let shopOpts = null, shopProducts = [], shopId = null, shopImages = null;
+$('plength').oninput = () => $('plengthVal').textContent = $('plength').value + ' seconds';
+async function loadShop() {
+  if (!shopOpts) {
+    shopOpts = await api('/api/shop/options');
+    if (!shopOpts.formats) { shopOpts = null; return; }
+    $('shopFormat').innerHTML = shopOpts.formats.map(f => `<option value="${f.key}">${f.name}</option>`).join('');
+    $('shopCta').innerHTML = shopOpts.ctas.map(c => `<option value="${c.key}">${c.name}</option>`).join('');
+    $('shopFormats').innerHTML = '';
+    shopOpts.formats.forEach(f => {
+      const c = el('button', {class: 'fcard', type: 'button', 'data-v': f.key},
+        el('b', {}, f.name), el('span', {class: 't'}, f.tagline),
+        el('div', {class: 'beats'}, f.beats.map(x => el('span', {class: 'beat'}, x))));
+      c.onclick = () => { $('shopFormat').value = f.key; syncSegs(); };
+      $('shopFormats').append(c);
+    });
+    $('ctaSeg').innerHTML = '';
+    shopOpts.ctas.forEach(c => $('ctaSeg').append(el('button', {type: 'button', 'data-v': c.key}, c.name)));
+    syncSegs();
+  }
+  shopProducts = ((await api('/api/shop/products')).items) || [];
+  renderProducts();
+}
+function renderProducts() {
+  $('prodCard').hidden = !shopProducts.length;
+  $('prods').innerHTML = '';
+  shopProducts.forEach(p => {
+    const use = el('button', {type: 'button', title: 'Use this product'}, p.name.slice(0, 40));
+    use.onclick = () => fillProduct(p);
+    const del = el('button', {type: 'button', 'aria-label': 'Delete ' + p.name, title: 'Delete'}, '✕');
+    del.onclick = async () => { await api('/api/shop/delete', {id: p.id}); if (shopId === p.id) fillProduct(null); loadShop(); };
+    $('prods').append(el('span', {class: 'prod' + (p.id === shopId ? ' on' : '')}, use, del));
+  });
+}
+function fillProduct(p) {
+  shopId = p ? p.id : null; shopImages = null;
+  $('pname').value = p ? p.name : ''; $('pfeat').value = p ? p.features.join('\n') : '';
+  $('pprice').value = p ? p.price : ''; $('paud').value = p ? p.audience : ''; $('plink').value = p ? p.link : '';
+  $('pphotos').value = '';
+  $('pthumbs').innerHTML = '';
+  (p ? p.photo_urls : []).forEach(u => $('pthumbs').append(el('img', {src: u, alt: ''})));
+  renderProducts();
+}
+$('pname').oninput = () => { // a different product name means a new product, unless it's just a small edit
+  const p = shopProducts.find(x => x.id === shopId);
+  if (p && $('pname').value.trim().toLowerCase().slice(0, 6) !== p.name.toLowerCase().slice(0, 6)) { shopId = null; renderProducts(); }
+};
+function shrink(file) {
+  return new Promise(res => {
+    const r = new FileReader();
+    r.onload = () => { const img = new Image(); img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.88)); }; img.onerror = () => res(null); img.src = r.result; };
+    r.onerror = () => res(null); r.readAsDataURL(file);
+  });
+}
+$('pphotos').onchange = async () => {
+  const files = [...$('pphotos').files].slice(0, 6);
+  shopImages = (await Promise.all(files.map(shrink))).filter(Boolean);
+  $('pthumbs').innerHTML = '';
+  shopImages.forEach(u => $('pthumbs').append(el('img', {src: u, alt: ''})));
+};
+$('shopGo').onclick = async () => {
+  setError(''); $('shopDone').hidden = true;
+  const product = {id: shopId, name: $('pname').value.trim(), features: $('pfeat').value, price: $('pprice').value.trim(),
+                   audience: $('paud').value.trim(), link: $('plink').value.trim()};
+  if (!product.name) { setError("Type the product's name first."); return; }
+  const body = {product}; if (shopImages) body.images = shopImages;
+  const saved = await api('/api/shop/save', body);
+  if (saved.error) { setError(saved.error); return; }
+  shopId = saved.product.id; shopImages = null;
+  const look = lookBody();
+  const res = await api('/api/shop/generate', {product_id: shopId, format: $('shopFormat').value, cta: $('shopCta').value,
+    count: +$('shopCount').value, seconds: +$('plength').value, mode: look.mode,
+    image_style: look.image_style === 'auto' ? '' : look.image_style});
+  if (res.error) { setError(res.error); return; }
+  const n = +$('shopCount').value;
+  watch(res.id, `Making ${n} product video${n > 1 ? 's' : ''}...`, [{label: 'Write the script', state: 'active'}]);
+  waitingPhone(); loadShop();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+};
+
+// ------------------------------------------------------------ agent town
+let townTimer = null, townState = null, townBuilt = false, townProducts = [], townFormats = [];
+const STATIONS = {scout: [9, 30, '🛰️'], writer: [25, 66, '✍️'], director: [42, 28, '🎬'], editor: [58, 66, '🎞️'], publisher: [75, 30, '🚀'], grower: [91, 66, '📈']};
+const ROLE_ACT = {scout: 'is scouting', writer: 'is writing', director: 'is directing', editor: 'is editing', publisher: 'is publishing', grower: 'is planning growth'};
+const fmtWhen = ts => ts ? new Date(ts * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) : '';
+const num = n => (n || 0).toLocaleString();
+function robot() {
+  const s = 'http://www.w3.org/2000/svg', svg = document.createElementNS(s, 'svg');
+  svg.setAttribute('viewBox', '0 0 30 34');
+  svg.innerHTML = '<line x1="15" y1="1" x2="15" y2="6" stroke="currentColor" stroke-width="1.5"/><circle cx="15" cy="2" r="2" fill="var(--c)"/>' +
+    '<rect x="3" y="6" width="24" height="17" rx="7" fill="#e9edff"/><rect x="6" y="10" width="18" height="8" rx="4" fill="#0a0e24"/>' +
+    '<circle cx="11" cy="14" r="2" fill="var(--c)"/><circle cx="19" cy="14" r="2" fill="var(--c)"/>' +
+    '<rect x="8" y="24" width="14" height="9" rx="4" fill="#c9d1f5"/><rect x="12" y="27" width="6" height="2" rx="1" fill="var(--c)"/>';
+  svg.style.color = '#e9edff';
+  return svg;
+}
+function routePath() {
+  const pts = Object.values(STATIONS).map(([x, y]) => [x, y * 0.625]);
+  let d = `M${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length; i++) { const [a, b] = pts[i - 1], [c, e] = pts[i]; d += ` C${(a + c) / 2} ${b},${(a + c) / 2} ${e},${c} ${e}`; }
+  return d;
+}
+function buildDistrict(d) {
+  const box = el('div', {class: 'district ' + d.key, id: 'd-' + d.key});
+  const auto = el('input', {type: 'checkbox', 'aria-label': 'Autopilot for ' + d.name});
+  auto.onchange = () => api('/api/town/settings', {district: d.key, autopilot: auto.checked}).then(loadTown);
+  box.append(el('div', {class: 'dhead'},
+    el('div', {}, el('h2', {}, d.name), el('div', {class: 't'}, d.tagline), el('div', {class: 'handle'}),
+      el('label', {class: 'switch'}, auto, el('span', {}, 'Autopilot'))),
+    el('div', {class: 'count'}, el('b', {class: 'today'}, '0'), el('span', {class: 'quota'}, 'made today'),
+      el('div', {class: 'stats'}, el('span', {}, el('b', {class: 'fol'}, '0'), ' new followers'), el('span', {}, el('b', {class: 'vws'}, '0'), ' views')))));
+  const plot = el('div', {class: 'plot'}, el('div', {class: 'sky'}), el('div', {class: 'skyline'}), el('div', {class: 'floor'}));
+  const sk = plot.querySelector('.skyline');
+  for (let i = 0; i < 26; i++) { const b = el('i'); b.style.height = (25 + ((i * 37) % 70)) + '%'; sk.append(b); }
+  const svgNS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('class', 'route'); svg.setAttribute('viewBox', '0 0 100 62.5'); svg.setAttribute('preserveAspectRatio', 'none');
+  const path = document.createElementNS(svgNS, 'path'); path.setAttribute('d', routePath()); svg.append(path); plot.append(svg);
+  d.agents.forEach(a => {
+    const [x, y, icon] = STATIONS[a.role];
+    plot.append(el('div', {class: 'station', 'data-role': a.role, style: `left:${x}%;top:${y}%`},
+      el('div', {class: 'bldg', title: a.does}, icon), el('div', {class: 'lbl'}, a.role_name)));
+    const ag = el('div', {class: 'agent idle', 'data-role': a.role, title: a.name + ' · ' + a.does}, robot(), el('span', {class: 'nm'}, a.name));
+    plot.append(ag);
+  });
+  box.append(plot);
+  const order = el('div', {class: 'order'});
+  if (d.key === 'whatif') {
+    const inp = el('input', {placeholder: 'What if the Moon disappeared?', maxlength: '200', 'aria-label': 'What if idea'});
+    const go = el('button', {class: 'ghost', type: 'button'}, 'Order video');
+    go.onclick = async () => { const r = await api('/api/town/order', {district: 'whatif', idea: inp.value}); if (r.error) setError(r.error); else { inp.value = ''; setError(''); loadTown(); } };
+    order.append(inp, go);
+  } else {
+    const sel = el('select', {class: 'prodsel', 'aria-label': 'Product'});
+    const fmt = el('select', {class: 'fmtsel', 'aria-label': 'Video style'});
+    const go = el('button', {class: 'ghost', type: 'button'}, 'Order video');
+    go.onclick = async () => { const r = await api('/api/town/order', {district: 'shop', product_id: sel.value, format: fmt.value}); if (r.error) setError(r.error); else { setError(''); loadTown(); } };
+    order.append(sel, fmt, go);
+  }
+  const per = el('input', {type: 'number', class: 'perday', min: '1', max: '12', 'aria-label': 'Videos per day'});
+  per.onchange = () => api('/api/town/settings', {district: d.key, per_day: +per.value}).then(loadTown);
+  const set = el('div', {class: 'dset'}, el('span', {}, 'Up to'), per, el('span', {}, 'videos a day on autopilot'));
+  if (d.key === 'whatif') {
+    const niche = el('input', {class: 'niche', placeholder: 'Niche', maxlength: '120', style: 'flex:1;min-width:160px', 'aria-label': 'Niche'});
+    niche.onchange = () => api('/api/town/settings', {district: 'whatif', niche: niche.value}).then(loadTown);
+    set.append(el('span', {}, 'about'), niche);
+  }
+  box.append(el('div', {class: 'dbody'},
+    el('div', {}, el('div', {class: 'lab'}, 'Order a video'), order),
+    el('div', {}, el('div', {class: 'lab'}, 'Waiting in line'), el('div', {class: 'queue'})),
+    el('div', {}, el('div', {class: 'lab'}, 'Posting plan from the growth agent'), el('div', {class: 'made'})),
+    set, growthSet(d)));
+  return box;
+}
+function growthSet(d) {
+  const acct = el('input', {class: 'acct', placeholder: '@youraccount', maxlength: '25', style: 'width:150px', 'aria-label': 'TikTok account'});
+  acct.onchange = () => api('/api/town/settings', {district: d.key, account: acct.value}).then(loadTown);
+  const times = el('input', {class: 'times', placeholder: '11:00, 15:00, 19:00', maxlength: '60', style: 'flex:1;min-width:150px', 'aria-label': 'Posting times'});
+  times.onchange = () => api('/api/town/settings', {district: d.key, post_times: times.value}).then(loadTown);
+  return el('div', {class: 'dset'}, el('span', {}, 'TikTok account'), acct, el('span', {}, 'posts at'), times);
+}
+function planItem(v) {
+  const det = el('details', {class: 'plan', 'data-name': v.name});
+  const st = v.status === 'posted' ? el('span', {class: 'chipx posted'}, 'posted') : el('span', {class: 'chipx time'}, v.post_at ? 'post ' + fmtWhen(v.post_at) : 'ready');
+  det.append(el('summary', {}, el('span', {title: v.title}, v.title), st));
+  const views = el('input', {type: 'number', min: '0', placeholder: 'Views', 'aria-label': 'Views'});
+  const fol = el('input', {type: 'number', min: '0', placeholder: 'Followers', 'aria-label': 'New followers'});
+  if (v.stats && v.stats.views != null) views.value = v.stats.views;
+  if (v.stats && v.stats.followers != null) fol.value = v.stats.followers;
+  const save = miniBtn('Save numbers', async () => { const r = await api('/api/town/stats', {name: v.name, views: views.value, followers: fol.value});
+    if (r.error) setError(r.error); else loadTown(); });
+  const watch = miniBtn('Watch', () => watchVideo(v.name));
+  const copy = miniBtn('Copy', () => navigator.clipboard.writeText(v.pinned || ''));
+  const posted = miniBtn(v.status === 'posted' ? 'Mark not posted' : 'Mark posted', async () => {
+    await api('/api/town/stats', {name: v.name, posted: v.status !== 'posted'}); loadTown(); });
+  det.append(el('div', {class: 'pb'},
+    v.pinned ? el('div', {class: 'pin'}, el('b', {}, 'Pinned comment: '), v.pinned, ' ', copy) : '',
+    el('div', {class: 'row'}, watch, posted),
+    el('div', {class: 'row'}, views, fol, save),
+    el('div', {class: 'hint', style: 'margin:0'}, 'Add the numbers from TikTok a day or two after posting. The growth agent orders a follow-up for hits and steers the scout toward what works.')));
+  return det;
+}
+function placeAgents(box, d) {
+  const plot = box.querySelector('.plot');
+  d.agents.forEach((a, i) => {
+    const ag = plot.querySelector(`.agent[data-role="${a.role}"]`), st = plot.querySelector(`.station[data-role="${a.role}"]`);
+    const [x, y] = STATIONS[a.role];
+    let px = x, py = y + 12;
+    if (a.state === 'idle') { const t = Date.now() / 4000 + i * 1.7; px = x + Math.sin(t) * 5; py = y + 13 + Math.cos(t * 1.3) * 2; }
+    if (a.state === 'working') { px = x; py = y + 11; }
+    ag.style.left = px + '%'; ag.style.top = py + '%';
+    ag.className = 'agent ' + a.state;
+    st.classList.toggle('working', a.state === 'working');
+    const old = ag.querySelector('.bubble');
+    if (a.say) { if (old) old.textContent = a.say; else ag.prepend(el('div', {class: 'bubble'}, a.say)); }
+    else if (old) old.remove();
+  });
+}
+async function loadTown() {
+  const t = await api('/api/town');
+  if (!t.districts) return;
+  townState = t;
+  const city = $('city');
+  if (!townBuilt) { city.innerHTML = ''; t.districts.forEach(d => city.append(buildDistrict(d))); townBuilt = true; }
+  if (!townProducts.length || Math.random() < 0.1) townProducts = ((await api('/api/shop/products')).items) || [];
+  if (!townFormats.length) townFormats = ((await api('/api/shop/options')).formats) || [];
+  t.districts.forEach(d => {
+    const box = $('d-' + d.key);
+    box.classList.toggle('busy', d.busy);
+    const auto = box.querySelector('.switch input'); if (document.activeElement !== auto) auto.checked = d.settings.autopilot;
+    box.querySelector('.today').textContent = d.made_today;
+    box.querySelector('.quota').textContent = `of ${d.settings.per_day} today`;
+    const per = box.querySelector('.perday'); if (document.activeElement !== per) per.value = d.settings.per_day;
+    const niche = box.querySelector('.niche'); if (niche && document.activeElement !== niche) niche.value = d.settings.niche || '';
+    const q = box.querySelector('.queue'); q.innerHTML = '';
+    if (!d.queue.length) q.append(el('div', {class: 'hint', style: 'margin:0'}, d.settings.autopilot ? 'The scout will find the next one.' : 'Nothing waiting.'));
+    d.queue.forEach(o => { const x = el('button', {type: 'button', 'aria-label': 'Remove'}, '✕');
+      x.onclick = () => api('/api/town/remove', {id: o.id}).then(loadTown);
+      q.append(el('div', {class: 'qi'}, el('em', {}, o.by || 'auto'), el('span', {title: o.label}, o.label), x)); });
+    const m = box.querySelector('.made');
+    if (!m.contains(document.activeElement)) {   // don't redraw while you're typing numbers in
+      const open = new Set([...m.querySelectorAll('details[open]')].map(x => x.dataset.name));
+      m.innerHTML = '';
+      if (!d.made.length) m.append(el('div', {class: 'hint', style: 'margin:0'}, 'No videos yet.'));
+      d.made.forEach(v => { const it = planItem(v); if (open.has(v.name)) it.open = true; m.append(it); });
+    }
+    box.querySelector('.handle').textContent = d.settings.account || 'Set this district\'s TikTok account below';
+    box.querySelector('.fol').textContent = num(d.followers); box.querySelector('.vws').textContent = num(d.views);
+    const acct = box.querySelector('.acct'); if (document.activeElement !== acct) acct.value = d.settings.account || '';
+    const times = box.querySelector('.times'); if (document.activeElement !== times) times.value = d.settings.post_times || '';
+    if (d.key === 'shop') {
+      const sel = box.querySelector('.prodsel'), fmt = box.querySelector('.fmtsel');
+      if (document.activeElement !== sel) { const keep = sel.value;
+        sel.innerHTML = townProducts.length ? townProducts.map(p => `<option value="${p.id}"></option>`).join('') : '<option value="">Add a product on the TikTok Shop tab</option>';
+        [...sel.options].forEach((o, i) => { if (townProducts[i]) o.textContent = townProducts[i].name; });
+        if (keep) sel.value = keep; }
+      if (!fmt.options.length && townFormats.length) fmt.innerHTML = townFormats.map(f => `<option value="${f.key}">${f.name}</option>`).join('');
+    }
+    placeAgents(box, d);
+  });
+  const live = t.live, bar = $('townbar');
+  bar.classList.toggle('on', !!live.district);
+  const dname = live.district ? t.districts.find(d => d.key === live.district) : null;
+  if (dname) {
+    const ag = dname.agents.find(a => a.role === live.role) || {};
+    $('townTxt').innerHTML = '';
+    $('townTxt').append(el('b', {}, `${ag.name || 'An agent'} ${ROLE_ACT[live.role] || 'is working'}`), ` in ${dname.name}`, live.order ? ` · ${live.order}` : '');
+    $('townFill').style.width = (live.pct || 0) + '%';
+  } else {
+    const anyAuto = t.districts.some(d => d.settings.autopilot);
+    $('townTxt').textContent = anyAuto ? 'Autopilot is on. The agents are taking a short break between videos.' : 'The town is quiet. Switch on autopilot or order a video.';
+    $('townFill').style.width = '0';
+  }
+  const feed = $('feed');
+  if (t.log.length) {
+    feed.innerHTML = '';
+    t.log.forEach(e => {
+      const msg = el('span', {}, e.text);
+      if (e.video) { const a = el('a', {}, ' Watch'); a.onclick = () => watchVideo(e.video); msg.append(a); }
+      feed.append(el('div', {class: 'fe ' + e.district}, el('time', {}, new Date(e.t * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})), el('i'), msg));
+    });
+  }
+}
+async function watchVideo(name) {
+  openTab('library');
+  const items = await api('/api/videos');
+  const it = Array.isArray(items) ? items.find(x => x.name === name) : null;
+  if (it) show(it.name, it.title, it.desc || ''); else setError('That video is no longer in your library.');
+}
+
+// ------------------------------------------------------------ live updates
+// The app updates itself while it's open. When it restarts with a new version, this page refreshes on its own
+// (or asks first if you're in the middle of typing or making a video).
+let myBuild = null, offlineSince = 0;
+function busyTyping() {
+  const a = document.activeElement;
+  return (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'checkbox') || !!timer || ($('editor') && !$('editor').hidden);
+}
+function updBanner(text, spin, btn) {
+  $('upd').hidden = !text; $('updTxt').textContent = text || '';
+  $('upd').querySelector('.spin').hidden = !spin; $('updBtn').hidden = !btn;
+}
+$('updBtn').onclick = () => location.reload();
+async function ping() {
+  let p;
+  try {
+    const r = await fetch('/api/ping', {cache: 'no-store'});
+    if (!r.ok) { if (myBuild) location.reload(); return; }   // a very different version answered: just reload
+    p = await r.json();
+  }
+  catch (e) { if (!offlineSince) offlineSince = Date.now();
+    if (Date.now() - offlineSince > 3000) updBanner('Restarting with the new version...', true, false); return; }
+  offlineSince = 0;
+  const st = (p.update || {}).state;
+  if (myBuild && p.build !== myBuild) {
+    if (busyTyping()) updBanner('Shorts Maker was updated. Refresh when you are ready.', false, true);
+    else { updBanner('Updated! Refreshing...', true, false); setTimeout(() => location.reload(), 600); }
+    return;
+  }
+  myBuild = myBuild || p.build;
+  if (st === 'waiting' || st === 'installing' || st === 'restarting') updBanner(p.update.message, true, false);
+  else if ($('updTxt').textContent && !$('updBtn').offsetParent) updBanner('');
+  $('updInfo').textContent = (p.live_updates
+    ? `Updates install by themselves while the app is open (checks every ${Math.round(p.every / 60)} min). `
+    : 'Live updates are off because the app was started without its launcher. ') +
+    (p.build && !p.build.startsWith('local') ? `Version ${p.build.slice(0, 7)}.` : '');
+  $('updMsg').textContent = (p.update || {}).message || '';
+}
+$('updCheck').onclick = async () => { $('updMsg').textContent = 'Checking...'; await api('/api/update/check', {}); setTimeout(ping, 2500); };
+setInterval(ping, 4000); ping();
+
 // ------------------------------------------------------------ start
 (async () => {
   await loadOptions();
   await loadSettings();
   loadUnfinished(); loadVideos();
   const h = (location.hash || '').slice(1);
-  openTab(['create', 'series', 'library', 'settings'].includes(h) ? h : 'create');
+  openTab(['town', 'create', 'shop', 'series', 'library', 'settings'].includes(h) ? h : 'town');
 })();
 </script>
 </body>
