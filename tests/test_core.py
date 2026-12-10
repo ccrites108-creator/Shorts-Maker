@@ -476,17 +476,20 @@ class IntroBadgeTests(unittest.TestCase):
         self.assertEqual(sm.DEFAULT_SETTINGS["intro_badge"], "none")
 
 class VisualizerTests(unittest.TestCase):
-    def test_countdown_lands_on_zero(self):
+    def test_ball_breaks_rings_to_zero(self):
+        import random
         import visualizer as vis
         import numpy as np
-        bounces = [(f, np.zeros(2), 0.5) for f in range(5, 80, 7)]
-        values, zero_at = vis.countdown(100, bounces, 2000, 90)
-        self.assertEqual(values[0], 2000)
-        self.assertEqual(values[-1], 0)
-        self.assertTrue(all(a >= b for a, b in zip(values, values[1:])))
-        self.assertTrue(all(v > 0 for v in values[:zero_at]))
+        n = 200
+        feat = {"frames": n, "energy": np.full(n, 0.8, np.float32)}
+        rng = random.Random(1)
+        path, broken, spins, bounces = vis.simulate(feat, 230, rng, vis.Rings(rng), quiet_until=1.0)
+        self.assertEqual(broken[int(0.9 * vis.FPS)], 0)          # nothing breaks before the start
+        self.assertGreater(broken[-1], 100)                       # then it tears through rings
+        self.assertTrue(all(a <= b for a, b in zip(broken, broken[1:])))
+        self.assertTrue((np.hypot(path[..., 0], path[..., 1]) < 230).all())  # the ball stays inside the wall
 
-    def test_silent_render_from_bpm(self):
+    def test_render_from_bpm(self):
         import visualizer as vis
         out = os.path.join(tempfile.mkdtemp(), "v.mp4")
         old = vis.OUTPUT_DIR
@@ -499,7 +502,7 @@ class VisualizerTests(unittest.TestCase):
         self.assertTrue(os.path.getsize(path) > 0)
         self.assertIn("#", caption)
         r = vis.subprocess.run([vis.FFMPEG, "-i", path], capture_output=True, text=True)
-        self.assertNotIn("Audio:", r.stderr)   # silent: the song is added in TikTok
+        self.assertIn("Audio:", r.stderr)   # the bounce and break sounds
 
 
 if __name__ == "__main__":

@@ -503,14 +503,14 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
 <!-- ======================= SONG VISUALIZER ======================= -->
 <section class="panel" id="tab-visualizer" hidden>
   <h1>Song Visualizer</h1>
-  <p class="sub">A daily "wait for 0" video: a glowing ball bounces inside a ring and knocks a big number down to 0, while neon rings and light wedges dance to the song. Pick a song, get a video. No AI or internet needed.</p>
+  <p class="sub">A daily "wait for 0" video: a glowing ball is trapped inside thousands of neon rings. Every ring has an opening; when the ball slips through one, that ring shatters and the number (rings left) drops. Louder parts of the song make it tear through faster. Pick a song, get a video. No AI or internet needed.</p>
   <div class="card">
     <div class="field"><label for="vtitle">Song name</label>
       <input id="vtitle" maxlength="80" placeholder="e.g. Payphone"></div>
     <div class="field"><span class="lab">Sound</span>
       <div class="seg" data-for="vsource">
-        <button type="button" data-v="bpm">Add the song in TikTok<small>Silent video timed to the song's BPM</small></button>
-        <button type="button" data-v="file">Use my song file<small>MP3, WAV or M4A you have the rights to</small></button>
+        <button type="button" data-v="bpm">Add the song in TikTok<small>Bounce sounds only, timed to the song's BPM</small></button>
+        <button type="button" data-v="file">Use my song file<small>The song plus bounce sounds, in the video</small></button>
       </div>
       <select id="vsource" hidden><option value="bpm" selected>bpm</option><option value="file">file</option></select>
       <div class="hint">For famous songs, pick <b>Add the song in TikTok</b>: TikTok's sound library is licensed, and using its sound also gets your video shown to people browsing that sound. Search "song name BPM" to find the tempo.</div></div>
@@ -981,8 +981,8 @@ async function poll(id) {
     if (s.kind === 'visualizer') {
       $('visDone').hidden = false;
       $('visDone').textContent = r.silent
-        ? 'Ready! This video is silent on purpose. In TikTok: upload it, tap Add sound, search the song, and drag the start to a strong beat. Paste the caption from the description.'
-        : 'Ready! Paste the caption from the description when you post.';
+        ? 'Ready! It has the bounce and break sounds only. In TikTok: upload it, tap Add sound, search the song, drag the start to a strong beat, then in Volume set Original sound to about 30% so the bounces play under the song. Paste the caption from the description.'
+        : 'Ready! It has your song with the bounce and break sounds on top. Paste the caption from the description when you post.';
     }
     if (s.kind === 'shop') {
       const n = (r.videos || []).length;

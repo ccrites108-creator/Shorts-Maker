@@ -1,16 +1,20 @@
-"""Song Visualizer: turn a song into a looping, music-reactive vertical video.
+"""Song Visualizer: a "wait for 0" ring-escape video timed to a song.
 
-The look: a dark disc in the middle with a big number that counts down to 0, a glowing ball bouncing
-around inside the disc (every bounce knocks the number down, harder on loud beats), neon rings that
-pulse with the bass, and rotating light wedges and a spectrum crown that dance with the music.
-Viewers stay to see the number hit 0, which is what makes this format loop and rack up watch time.
+Hundreds to thousands of thin neon rings surround a glowing ball. Each ring has an opening that
+slowly turns. The ball bounces inside the innermost ring; when it hits the wall where the opening is,
+it slips through, that ring shatters into dust and the number in the middle (rings left) drops.
+When openings line up the ball tears through hundreds of rings in a rush. The music sets the pace:
+louder parts make the ball faster and the openings wider. Viewers stay to see it hit 0.
+
+Sound: original bounce "bloops", a rising "tink" run as rings break and a chime at 0, mixed under
+your song file, or on their own so you can add the song from TikTok's licensed sound library.
 
 Everything is drawn here with numpy + Pillow and encoded with FFmpeg, so it is free and runs offline.
 
-    python visualizer.py song.mp3                 # 30 second video from the loudest part of the song
-    python visualizer.py song.mp3 --seconds 45 --palette magenta --hook "wait for 0..."
+    python visualizer.py song.mp3                       # 30 seconds from the loudest part of the song
+    python visualizer.py --bpm 110 --title "Song name"  # no file: timed to the tempo, sounds only
 """
-import argparse, datetime, functools, hashlib, math, os, random, re, subprocess
+import argparse, datetime, functools, math, os, random, re, subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -110,157 +114,11 @@ def analyse(samples, start, seconds, bands=64):
     for f in range(n):
         smooth[f] = np.maximum(spec[f], (smooth[f - 1] * 0.82) if f else 0)
     bass = norm(smooth[:, :8].mean(axis=1))
-    return {"spec": smooth, "bass": bass, "energy": norm(rms), "onset": norm(flux, 98), "frames": n}
-
-
-# --------------------------------------------------------------------------- simulation
-
-def simulate(feat, rd, rng, steps=4):
-    """Ball bouncing inside the disc. Returns per-frame ball positions and the list of bounces."""
-    n = feat["frames"]
-    pos = np.array([0.0, -rd * 0.4])
-    ang = rng.uniform(0, 2 * math.pi)
-    vel = np.array([math.cos(ang), math.sin(ang)])
-    limit = rd - 16
-    path, bounces = np.zeros((n, steps, 2)), []
+    # loudness that holds between beats (fast rise, slow fall), so a drum loop reads as "loud" between hits
+    level = np.zeros(n, np.float32)
     for f in range(n):
-        e = float(feat["energy"][f])
-        speed = 520 + 1700 * e ** 1.5
-        for s in range(steps):
-            pos = pos + vel * speed / (FPS * steps)
-            d = math.hypot(*pos)
-            if d > limit:
-                normal = pos / d
-                vel = vel - 2 * np.dot(vel, normal) * normal
-                a = rng.uniform(-0.35, 0.35)  # a little spin so the path never repeats
-                vel = np.array([vel[0] * math.cos(a) - vel[1] * math.sin(a), vel[0] * math.sin(a) + vel[1] * math.cos(a)])
-                if np.dot(vel, normal) > -0.2:  # always head back inside
-                    vel = -normal * 0.8 + vel * 0.2
-                vel /= np.linalg.norm(vel)
-                pos = normal * limit
-                bounces.append((f, pos.copy(), e + 0.6 * float(feat["onset"][f])))
-            path[f, s] = pos
-    return path, bounces
-
-
-def countdown(n, bounces, start_value, end_frame):
-    """Number shown each frame: starts at start_value and lands on exactly 0 at the last counted bounce."""
-    counted = [(f, w ** 2 + 0.02) for f, _, w in bounces if f <= end_frame]
-    total = sum(w for _, w in counted) or 1.0
-    values, cum, i = np.zeros(n, np.int64), 0.0, 0
-    zero_at = counted[-1][0] if counted else end_frame
-    for f in range(n):
-        while i < len(counted) and counted[i][0] <= f:
-            cum += counted[i][1]
-            i += 1
-        values[f] = 0 if f >= zero_at else max(1, round(start_value * (1 - cum / total)))
-    return values, zero_at
-
-
-# --------------------------------------------------------------------------- drawing
-
-class Scene:
-    def __init__(self, palette, rng, width=WIDTH, height=HEIGHT):
-        self.w, self.h = width, height
-        self.cx, self.cy = width / 2, height * 0.5
-        self.rd = width * 0.215
-        y, x = np.mgrid[0:height, 0:width].astype(np.float32)
-        dx, dy = x - self.cx, y - self.cy
-        r = np.hypot(dx, dy)
-        self.ri = r.astype(np.int32)
-        self.rmax = int(r.max()) + 2
-        self.na = 1440
-        theta = np.arctan2(dy, dx)
-        self.ai = (((theta + math.pi) / (2 * math.pi)) * self.na).astype(np.int32) % self.na
-        self.ring_c, self.glow_c, self.accent = (np.array(c, np.float32) / 255 for c in PALETTES[palette])
-        self.accent255 = tuple(PALETTES[palette][2])
-        self.rot = rng.uniform(0, 2 * math.pi)
-        self.phase = 0.0
-        self.rng = rng
-        self.particles = []  # [x, y, vx, vy, life, max_life]
-        self.dust = [(rng.uniform(0, 2 * math.pi), rng.uniform(-6, 26), rng.uniform(0, 6.28)) for _ in range(260)]
-        self.radius = np.arange(self.rmax, dtype=np.float32)
-        self.angle = np.arange(self.na, dtype=np.float32) / self.na * 2 * math.pi - math.pi
-        self.bar_of_angle = (np.abs(((self.angle + math.pi / 2) % (2 * math.pi)) - math.pi) / math.pi * 63.999).astype(int)
-
-    def background(self, spec, bass, energy, fade):
-        rd = self.rd * (1 + 0.07 * bass)
-        r = self.radius
-        self.phase += (25 + 140 * bass) / FPS
-        lines = (0.5 + 0.5 * np.cos(2 * math.pi * (r - self.phase) / 7.5)) ** 4
-        env = 0.45 + 0.55 * (0.5 + 0.5 * np.sin((r - rd) / (self.w * 0.55) * 2 * math.pi - 0.9))
-        env *= np.clip((r - rd - 6) / 40, 0, 1) * (0.8 + 0.6 * bass)
-        rings = (lines * env * fade).astype(np.float32)
-        glow = (np.exp(-((r - rd) / (9 + 10 * bass)) ** 2) * (0.75 + 0.6 * bass)
-                + np.exp(-((r - rd) / 60) ** 2) * 0.25 * bass) * fade
-        haze = np.exp(-((r - rd * 1.6) / (self.w * 0.5)) ** 2) * (0.10 + 0.12 * energy) * fade
-        # two light wedges that spin with the energy; their edges are chopped up by the spectrum
-        self.rot += (0.25 + 1.6 * energy ** 2) / FPS
-        bars = spec[self.bar_of_angle]
-        step = (np.floor(self.angle * 90 / math.pi) * math.pi / 90).astype(np.float32)  # 2 degree steps
-        gate = np.cos(2 * (step - self.rot)) > (0.15 - 0.9 * bars)
-        crown = (rd + 14 + bars * self.rd * 1.25 * (0.6 + 0.6 * energy)).astype(np.int32)
-        vis = gate[self.ai] | (self.ri < crown[self.ai])
-        a = np.where(vis, rings[self.ri], rings[self.ri] * 0.04) + haze[self.ri]
-        img = a[..., None] * self.ring_c + glow[self.ri][..., None] * self.glow_c
-        inside = self.ri < rd
-        img[inside] = np.array([0.035, 0.012, 0.03], np.float32) + 0.04 * bass
-        return (np.clip(img, 0, 1) * 255).astype(np.uint8), rd
-
-    def burst(self, x, y, strength):
-        for _ in range(int(10 + 40 * strength)):
-            a, s = self.rng.uniform(0, 2 * math.pi), self.rng.uniform(80, 520) * (0.5 + strength)
-            life = self.rng.uniform(0.4, 1.3)
-            self.particles.append([x, y, math.cos(a) * s, math.sin(a) * s, life, life])
-
-    def overlay(self, frame, rd, trail, value, hook, t, bass, fade, final):
-        im = Image.fromarray(frame)
-        d = ImageDraw.Draw(im)
-        cx, cy = self.cx, self.cy
-        # sparkling dust that clings to the edge of the disc
-        for ang, off, ph in self.dust:
-            b = 0.5 + 0.5 * math.sin(t * 6 + ph)
-            if b < 0.35:
-                continue
-            rr = rd + off * (1 + bass)
-            x, y = cx + rr * math.cos(ang + t * 0.15), cy + rr * math.sin(ang + t * 0.15)
-            c = int(255 * b * fade)
-            d.point((x, y), fill=(c, c, c))
-        # spark particles from bounces
-        alive = []
-        for p in self.particles:
-            p[0] += p[2] / FPS
-            p[1] += p[3] / FPS
-            p[2] *= 0.93
-            p[3] *= 0.93
-            p[4] -= 1 / FPS
-            if p[4] > 0:
-                k = p[4] / p[5]
-                c = tuple(int(v * k * fade) for v in self.accent255)
-                rad = 1 + 2 * k
-                d.ellipse((p[0] - rad, p[1] - rad, p[0] + rad, p[1] + rad), fill=c)
-                alive.append(p)
-        self.particles = alive
-        # the ball and its comet tail
-        if trail is not None and fade > 0:
-            pts = [(cx + x, cy + y) for x, y in trail]
-            for i in range(1, len(pts)):
-                k = i / len(pts)
-                c = tuple(int(v * k * fade) for v in self.accent255)
-                d.line((pts[i - 1], pts[i]), fill=c, width=max(1, int(18 * k)))
-            bx, by = pts[-1]
-            for rad, k in ((34, 0.16), (23, 0.42), (14, 1.0)):
-                c = tuple(int(v * k * fade) for v in self.accent255)
-                d.ellipse((bx - rad, by - rad, bx + rad, by + rad), fill=c)
-        # the countdown
-        size = int(self.w * 0.135 * (1 + 0.04 * bass))
-        txt = str(value)
-        shade = int(255 * (fade if not final else max(0.35, fade)))
-        d.text((cx, cy), txt, font=load_font(size), fill=(shade, shade, shade), anchor="mm")
-        if hook:
-            d.text((cx, self.h * 0.16), hook, font=load_font(int(self.w * 0.058)), fill=(255, 255, 255),
-                   anchor="mm", stroke_width=5, stroke_fill=(0, 0, 0))
-        return im
+        level[f] = max(rms[f], (level[f - 1] * 0.94) if f else 0)
+    return {"spec": smooth, "bass": bass, "energy": norm(level, 90), "onset": norm(flux, 98), "frames": n}
 
 
 def make_beat(bpm, seconds, path):
@@ -292,6 +150,248 @@ def make_beat(bpm, seconds, path):
     return path
 
 
+# --------------------------------------------------------------------------- simulation
+#
+# The game: hundreds to thousands of thin rings sit around a ball. Every ring has an opening that
+# turns slowly. The ball bounces around inside the innermost ring; when it hits the wall right where
+# the opening is, it slips through, that ring shatters, the count drops by one and the next ring
+# becomes the wall. When the openings of many rings line up, the ball tears through them in a rush.
+# The music sets the pace: louder = faster ball and wider openings, so the drops follow the song.
+
+RING_SPACING = 7.0        # pixels between rings on screen (at 1080 wide)
+SUBSTEPS = 8              # physics steps per frame; also the most rings that can break in one frame
+
+
+class Rings:
+    """Where each ring's opening is, and how wide it is."""
+
+    def __init__(self, rng):
+        self.twist = rng.uniform(0.0015, 0.003) * rng.choice((-1, 1))  # how the openings spiral outward
+        self.wave = rng.uniform(0.4, 0.9)
+        self.wave_len = rng.uniform(250, 450)
+        self.base = rng.uniform(0, 2 * math.pi)
+        self.jitter = np.array([rng.uniform(-1, 1) for _ in range(20000)], np.float32)
+
+    def center(self, k, spin):
+        k = np.asarray(k, np.float32)
+        return (self.base + k * self.twist + self.wave * np.sin(k / self.wave_len * 2 * math.pi)
+                + spin + 0.03 * self.jitter[np.asarray(k, int) % self.jitter.size])
+
+    def half_width(self, k, open_amount):
+        k = np.asarray(k, int)
+        return open_amount * (1 + 0.12 * self.jitter[(k * 7 + 3) % self.jitter.size])
+
+
+def opening(energy):
+    """How wide the openings are (radians, half width) for a given loudness."""
+    return 0.42 + 0.45 * energy
+
+
+def simulate(feat, rd, rng, rings, quiet_until=0.0):
+    """Run the whole video's physics first. Returns per-frame ball positions, ring count broken by
+    each frame, the openings' spin per frame, and the wall bounces."""
+    n = feat["frames"]
+    pos = np.array([0.0, rd * 0.3])
+    ang = rng.uniform(0, 2 * math.pi)
+    vel = np.array([math.cos(ang), math.sin(ang)])
+    wall = rd - 13
+    spin, broken = 0.0, 0
+    path = np.zeros((n, SUBSTEPS, 2))
+    broken_at = np.zeros(n, np.int64)
+    spins = np.zeros(n)
+    bounces = []
+    for f in range(n):
+        e = float(feat["energy"][f])
+        spin += (0.35 + 0.9 * e) / FPS
+        spins[f] = spin
+        speed = 700 + 1500 * e
+        open_amt = opening(e)
+        for s in range(SUBSTEPS):
+            pos = pos + vel * speed / (FPS * SUBSTEPS)
+            d = math.hypot(*pos)
+            if d > wall:
+                a = math.atan2(pos[1], pos[0])
+                c = float(rings.center(broken, spin))
+                half = float(rings.half_width(broken, open_amt))
+                diff = (a - c + math.pi) % (2 * math.pi) - math.pi
+                # now and then a ring's edge catches the ball and it bounces back in (more often in quiet parts)
+                caught = f / FPS < quiet_until or rng.random() < 0.003 + 0.03 * (1 - e) ** 2
+                if abs(diff) < half and not caught:
+                    broken += 1          # through the opening: this ring breaks, the next one is the wall
+                    a -= 0.2 * diff             # drawn toward the middle of the opening
+                    normal = np.array([math.cos(a), math.sin(a)])
+                    vel = vel + 0.25 * normal   # it keeps flying outward, so lined-up openings make a rush
+                    vel /= np.linalg.norm(vel)
+                    pos = normal * (wall - 1)
+                else:
+                    normal = pos / d
+                    vel = vel - 2 * np.dot(vel, normal) * normal
+                    t = rng.uniform(-0.3, 0.3)
+                    vel = np.array([vel[0] * math.cos(t) - vel[1] * math.sin(t),
+                                    vel[0] * math.sin(t) + vel[1] * math.cos(t)])
+                    if np.dot(vel, normal) > -0.25:
+                        vel = -normal * 0.8 + vel * 0.2
+                    vel /= np.linalg.norm(vel)
+                    pos = normal * wall
+                    bounces.append((f, pos.copy(), e))
+            path[f, s] = pos
+        broken_at[f] = broken
+    return path, broken_at, spins, bounces
+
+
+# --------------------------------------------------------------------------- sound
+#
+# Original sound effects, made here: a soft "tink" that climbs a scale as rings break (one per frame
+# at most, so a fast rush turns into a rising run of notes), a round "bloop" on each wall bounce, and
+# a chime when the count hits 0. The song itself is either your file or added in TikTok.
+
+SCALE = [0, 2, 4, 7, 9]  # major pentatonic: any run of it sounds pleasant over most songs
+
+
+def sound_effects(n_frames, broken_at, bounces, zero_frame, sr=44100):
+    total = int((n_frames / FPS + 1.5) * sr)
+    out = np.zeros(total, np.float32)
+
+    def add(start, wave):
+        end = min(total, start + wave.size)
+        if end > start:
+            out[start:end] += wave[:end - start]
+
+    tink_t = np.arange(int(0.09 * sr)) / sr
+    note = 0
+    prev = 0
+    for f in range(n_frames):
+        b = int(broken_at[f]) - prev
+        prev = int(broken_at[f])
+        if b <= 0:
+            continue
+        note += 1
+        step = SCALE[note % 5] + 12 * ((note // 5) % 3)
+        freq = 880 * 2 ** (step / 12)
+        amp = 0.10 + 0.06 * min(1.0, b / SUBSTEPS)
+        wave = (np.sin(2 * math.pi * freq * tink_t) + 0.3 * np.sin(4 * math.pi * freq * tink_t)) * np.exp(-tink_t * 45) * amp
+        add(int(f / FPS * sr), wave.astype(np.float32))
+    bloop_t = np.arange(int(0.16 * sr)) / sr
+    for f, _, e in bounces:
+        freq = 190 + 140 * e
+        phase = 2 * math.pi * np.cumsum(freq * (1 - 0.45 * bloop_t / bloop_t[-1])) / sr
+        add(int(f / FPS * sr), (np.sin(phase) * np.exp(-bloop_t * 22) * (0.28 + 0.2 * e)).astype(np.float32))
+    if zero_frame is not None:
+        ct = np.arange(int(1.4 * sr)) / sr
+        chord = sum(np.sin(2 * math.pi * 523.25 * r * ct) for r in (1, 1.25, 1.5, 2))
+        add(int(zero_frame / FPS * sr), (chord * np.exp(-ct * 2.6) * 0.12).astype(np.float32))
+    return np.clip(out, -1, 1), sr
+
+
+# --------------------------------------------------------------------------- drawing
+
+class Scene:
+    def __init__(self, palette, rng, rings, total, width=WIDTH, height=HEIGHT):
+        self.w, self.h = width, height
+        self.k = width / WIDTH  # scale for smaller test renders
+        self.cx, self.cy = width / 2, height * 0.5
+        self.rd = width * 0.215
+        self.sp = RING_SPACING * self.k
+        y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+        dx, dy = x - self.cx, y - self.cy
+        r = np.hypot(dx, dy)
+        self.ri = r.astype(np.int32)
+        self.rmax = int(r.max()) + 2
+        self.theta = np.arctan2(dy, dx).astype(np.float32)
+        self.radius = np.arange(self.rmax, dtype=np.float32)
+        self.ring_c, self.glow_c, _ = (np.array(c, np.float32) / 255 for c in PALETTES[palette])
+        self.accent255 = tuple(PALETTES[palette][2])
+        self.rings, self.total, self.rng = rings, total, rng
+        self.view = 0.0       # smoothed ring index shown at the wall (rings slide in as they break)
+        self.particles = []   # [x, y, vx, vy, life, max_life, size]
+        self.visible = int((self.rmax - self.rd) / self.sp) + 3
+
+    def background(self, broken, spin, open_amt, bass, energy, fade):
+        self.view += (broken - self.view) * 0.45
+        rd = self.rd
+        u = (self.radius - rd) / self.sp                       # rings out from the wall
+        frac = np.abs(u - np.round(u))
+        line = np.clip(1 - frac * 2.4, 0, 1) ** 1.6
+        local = np.clip(np.round(u + (self.view - broken)), 0, self.visible - 1).astype(np.int32)
+        ks = broken + np.arange(self.visible)
+        exists = ks < self.total
+        env = 0.5 + 0.5 * (0.5 + 0.5 * np.sin(u * self.sp / (self.w * 0.42) * 2 * math.pi + 1.2))
+        env = env * (0.75 + 0.45 * bass) * fade * np.clip(u + 0.5, 0, 1)
+        ring_val = (line * env).astype(np.float32)
+        # per pixel: which ring, is it still there, and is this pixel in its opening
+        loc = local[self.ri]
+        centers = self.rings.center(ks, spin).astype(np.float32)
+        halves = (self.rings.half_width(ks, open_amt) + 0.004).astype(np.float32)
+        diff = np.abs((self.theta - centers[loc] + math.pi) % (2 * math.pi) - math.pi)
+        solid = (diff > halves[loc]) & exists[loc]
+        a = np.where(solid, ring_val[self.ri], 0)
+        glow = np.exp(-((self.radius - rd) / (8 + 8 * bass)) ** 2) * (0.7 + 0.5 * bass) * fade
+        glow_px = glow[self.ri]
+        # the wall ring itself also has its opening cut out of the glow
+        wall_open = np.abs((self.theta - centers[0] + math.pi) % (2 * math.pi) - math.pi) < halves[0]
+        glow_px = np.where(wall_open | ~exists[0], glow_px * 0.08, glow_px)
+        img = a[..., None] * self.ring_c + glow_px[..., None] * self.glow_c
+        inside = self.ri < rd - 4
+        img[inside] = np.array([0.04, 0.012, 0.035], np.float32) * (1 + 0.6 * bass)
+        return (np.clip(img, 0, 1) * 255).astype(np.uint8), centers[0], halves[0]
+
+    def shatter(self, count, gap_center, gap_half):
+        """A ring broke: a puff of dust from where its opening was."""
+        for _ in range(min(14, 4 + 2 * count)):
+            a = gap_center + self.rng.uniform(-1, 1) * (gap_half + 0.3)
+            rr = self.rd + self.rng.uniform(-4, 30) * self.k
+            out = self.rng.uniform(20, 140) * self.k
+            life = self.rng.uniform(0.8, 2.2)
+            self.particles.append([self.cx + rr * math.cos(a), self.cy + rr * math.sin(a),
+                                   math.cos(a) * out, math.sin(a) * out, life, life, self.rng.choice((1, 1, 2))])
+        if len(self.particles) > 2500:
+            self.particles = self.particles[-2500:]
+
+    def spark(self, x, y, strength):
+        for _ in range(int(6 + 16 * strength)):
+            a, s = self.rng.uniform(0, 2 * math.pi), self.rng.uniform(60, 360) * self.k
+            life = self.rng.uniform(0.25, 0.7)
+            self.particles.append([x, y, math.cos(a) * s, math.sin(a) * s, life, life, 2])
+
+    def overlay(self, frame, trail, value, hook, bass, fade):
+        im = Image.fromarray(frame)
+        d = ImageDraw.Draw(im)
+        cx, cy = self.cx, self.cy
+        alive = []
+        for p in self.particles:
+            p[0] += p[2] / FPS
+            p[1] += p[3] / FPS
+            p[2] *= 0.95
+            p[3] *= 0.95
+            p[4] -= 1 / FPS
+            if p[4] > 0:
+                k = min(1.0, p[4] / p[5] * 1.5)
+                c = tuple(int(v * k) for v in self.accent255)
+                if p[6] == 1:
+                    d.point((p[0], p[1]), fill=c)
+                else:
+                    d.rectangle((p[0] - 1, p[1] - 1, p[0] + 1, p[1] + 1), fill=c)
+                alive.append(p)
+        self.particles = alive
+        if trail is not None:
+            pts = [(cx + x, cy + y) for x, y in trail]
+            for i in range(1, len(pts)):
+                k = i / len(pts)
+                c = tuple(int(v * k) for v in self.accent255)
+                d.line((pts[i - 1], pts[i]), fill=c, width=max(1, int(16 * k * self.k)))
+            bx, by = pts[-1]
+            for rad, k in ((32, 0.14), (20, 0.4), (13, 1.0)):
+                rad *= self.k
+                c = tuple(int(v * k) for v in self.accent255)
+                d.ellipse((bx - rad, by - rad, bx + rad, by + rad), fill=c)
+        shade = int(255 * fade)
+        d.text((cx, cy), str(value), font=load_font(int(self.w * 0.125)), fill=(shade, shade, shade), anchor="mm")
+        if hook:
+            d.text((cx, self.h * 0.16), hook, font=load_font(int(self.w * 0.058)), fill=(255, 255, 255),
+                   anchor="mm", stroke_width=max(1, int(5 * self.k)), stroke_fill=(0, 0, 0))
+        return im
+
+
 # --------------------------------------------------------------------------- render
 
 def slug(text):
@@ -318,14 +418,15 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
            start_value=None, progress=None, size=(WIDTH, HEIGHT), bpm=None):
     """Make the video. Returns (video path, caption text).
 
-    Give a song file to time it to that song and keep its audio, or just a bpm (no song) to make a
-    silent video timed to that tempo: then add the song in TikTok's sound picker when you post."""
+    Give a song file to time it to that song and mix it in under the bounce sounds, or just a bpm
+    (no song) to time it to that tempo with the bounce sounds only: then add the song in TikTok's
+    sound picker when you post. start_value is ignored (the count is however many rings break)."""
     progress = progress or (lambda pct, msg: None)
-    silent = song is None
-    if silent:
+    has_song = song is not None
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    if not has_song:
         if not bpm:
-            raise VisualizerError("Pick a song file, or enter the song's BPM to make a silent video.")
-        os.makedirs(OUTPUT_DIR, exist_ok=True)
+            raise VisualizerError("Pick a song file, or enter the song's BPM.")
         song = make_beat(float(bpm), seconds, os.path.join(OUTPUT_DIR, f"beat-{int(bpm)}.wav"))
         start = 0.0
     title = title or os.path.splitext(os.path.basename(song))[0]
@@ -338,68 +439,100 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
     if start is None:
         start = pick_start(samples, seconds)
     feat = analyse(samples, start, seconds)
-    n = feat["frames"]
-    scene = Scene(palette, rng, *size)
-    path, bounces = simulate(feat, scene.rd, rng)
-    end_frame = max(1, n - int(1.3 * FPS))
-    values, zero_at = countdown(n, bounces, start_value or rng.randint(1500, 3200), end_frame)
-    bounce_at = {}
-    for f, p, w in bounces:
-        bounce_at.setdefault(f, []).append((p, w))
+    progress(5, "Bouncing the ball...")
+    rings = Rings(rng)
+    rd = size[0] * 0.215
+    # the last second and a half is the finish: the openings swing wide and the ball clears the rest
+    n_full = feat["frames"]
+    play = max(1, n_full - int(1.0 * FPS))
+    sim_feat = {k: (v[:play] if isinstance(v, np.ndarray) else v) for k, v in feat.items()}
+    sim_feat["frames"] = play
+    sim_feat["energy"] = sim_feat["energy"].copy()
+    ramp = min(play, int(1.2 * FPS))
+    sim_feat["energy"][-ramp:] = np.maximum(sim_feat["energy"][-ramp:], np.linspace(0.6, 1.0, ramp))
+    path, broken_at, spins, bounces = simulate(sim_feat, rd, rng, rings, quiet_until=2.5)
+    total = int(broken_at[-1]) or 1
+    zero_at = int(np.argmax(broken_at >= total))
+    n = n_full
 
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
     if not out_path:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         out_path = os.path.join(OUTPUT_DIR, f"{stamp}-visualizer-{slug(title)}.mp4")
-    fade_out = max(0.3, min(1.0, seconds / 20))
+    # sound: bounce/break effects, plus the song when you gave one
+    fx, fx_sr = sound_effects(n, np.concatenate([broken_at, np.full(n - play, total)]), bounces, zero_at)
+    fx_path = os.path.splitext(out_path)[0] + "-fx.wav"
+    subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "f32le", "-ar", str(fx_sr), "-ac", "1", "-i", "-", fx_path],
+                   input=fx.tobytes(), check=True)
+    fade_out = 0.8
+    if has_song:
+        audio_in = ["-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", song, "-i", fx_path]
+        mix = (f"[1:a]afade=t=in:d=0.25,afade=t=out:st={seconds - fade_out:.3f}:d={fade_out:.3f},volume=0.85[s];"
+               f"[2:a]volume=0.8[f];[s][f]amix=inputs=2:duration=first:normalize=0[a]")
+    else:
+        audio_in = ["-i", fx_path]
+        mix = f"[1:a]atrim=0:{seconds:.3f}[a]"
     cmd = [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
-           "-r", str(FPS), "-i", "-", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", song,
-           "-map", "0:v", *([] if silent else ["-map", "1:a", "-af",
-           f"afade=t=in:d=0.25,afade=t=out:st={seconds - fade_out:.3f}:d={fade_out:.3f}", "-c:a", "aac", "-b:a", "192k"]),
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-           "-shortest", "-movflags", "+faststart", out_path]
+           "-r", str(FPS), "-i", "-", *audio_in, "-filter_complex", mix, "-map", "0:v", "-map", "[a]",
+           "-c:a", "aac", "-b:a", "192k", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+           "-pix_fmt", "yuv420p", "-shortest", "-movflags", "+faststart", out_path]
+    scene = Scene(palette, rng, rings, total, *size)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    trail_len = 10
+    bounce_at = {}
+    for f, p, e in bounces:
+        bounce_at.setdefault(f, []).append((p, e))
     flat = path.reshape(-1, 2)
+    trail_len = 9
     try:
+        prev = 0
         for f in range(n):
-            t = f / FPS
-            final = f >= zero_at
-            fade = 1.0 if not final else max(0.0, 1 - (f - zero_at) / (0.9 * FPS))
+            live = f < play
+            fi = min(f, play - 1)
+            broken = int(broken_at[fi])
+            e = float(feat["energy"][f])
             bass = float(feat["bass"][f])
+            done = f >= zero_at and broken >= total
+            fade = 1.0 if not done else max(0.0, 1 - (f - zero_at) / (0.8 * FPS))
+            open_amt = opening(float(sim_feat["energy"][fi]))
+            frame, gap_c, gap_h = scene.background(broken, float(spins[fi]), open_amt, bass, e, 1.0)
+            if broken > prev:
+                scene.shatter(broken - prev, float(gap_c), float(gap_h))
             if f == zero_at:
-                scene.burst(scene.cx, scene.cy, 2.5)
-            for p, w in bounce_at.get(f, []):
-                if not final:
-                    scene.burst(scene.cx + p[0], scene.cy + p[1], w)
-            frame, rd = scene.background(feat["spec"][f], bass if not final else bass * fade,
-                                         float(feat["energy"][f]), fade if not final else 0.15 + 0.85 * fade)
-            hi = (f + 1) * path.shape[1]
-            trail = flat[max(0, hi - trail_len):hi] if not final else None
-            show_hook = hook if t < 3.0 else ""
-            im = scene.overlay(frame, rd, trail, int(values[f]), show_hook, t, bass, 1.0 if not final else max(fade, 0.35), final)
+                scene.spark(scene.cx, scene.cy, 2.5)
+            prev = broken
+            for p, s in bounce_at.get(f, []):
+                scene.spark(scene.cx + p[0], scene.cy + p[1], s)
+            hi = (fi + 1) * SUBSTEPS
+            trail = flat[max(0, hi - trail_len):hi] if live and not done else None
+            show_hook = hook if f / FPS < 3.0 else ""
+            im = scene.overlay(frame, trail, max(0, total - broken), show_hook, bass, max(0.4, fade))
             proc.stdin.write(im.tobytes())
             if f % 15 == 0:
-                progress(5 + int(90 * f / n), f"Drawing frame {f + 1} of {n}...")
+                progress(6 + int(90 * f / n), f"Drawing frame {f + 1} of {n}...")
         proc.stdin.close()
         err = proc.stderr.read().decode("utf-8", "replace")
         if proc.wait() != 0:
             raise VisualizerError("FFmpeg couldn't save the video:\n" + err[-600:])
     except BrokenPipeError:
         raise VisualizerError("FFmpeg stopped early:\n" + proc.stderr.read().decode("utf-8", "replace")[-600:])
+    finally:
+        try:
+            os.remove(fx_path)
+        except OSError:
+            pass
     caption = caption_for(title, hook)
     with open(os.path.splitext(out_path)[0] + ".txt", "w", encoding="utf-8") as fh:
         fh.write(f"{title} (wait for 0)\n\n{caption}\n\n--- song visualizer ---\n"
-                 + (f"Silent video timed to {bpm:g} BPM. When you post, tap Add sound, pick the song and start it "
-                    "on a strong beat (the chorus is a good bet).\n" if silent else "Uses the song you picked.\n"))
+                 + (f"Timed to {bpm:g} BPM, with bounce sounds only. When you post, tap Add sound, pick the song, "
+                    "start it on a strong beat (the chorus is a good bet), and set Original sound to about 30%.\n"
+                    if not has_song else "Uses the song you picked, with the bounce sounds mixed in.\n"))
     progress(100, "Done")
     return out_path, caption
 
 
 def main():
     ap = argparse.ArgumentParser(description="Turn a song into a countdown visualizer short.")
-    ap.add_argument("song", nargs="?", help="song file; leave out and give --bpm for a silent video")
-    ap.add_argument("--bpm", type=float, default=None, help="tempo for a silent video (add the song in TikTok)")
+    ap.add_argument("song", nargs="?", help="song file; leave out and give --bpm to add the song in TikTok")
+    ap.add_argument("--bpm", type=float, default=None, help="tempo to time it to when you'll add the song in TikTok")
     ap.add_argument("--seconds", type=float, default=30)
     ap.add_argument("--start", type=float, default=None, help="where in the song to start (seconds); default: the loudest part")
     ap.add_argument("--palette", default="auto", choices=["auto", *PALETTES])
