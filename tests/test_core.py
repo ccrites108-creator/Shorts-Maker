@@ -505,5 +505,54 @@ class VisualizerTests(unittest.TestCase):
         self.assertIn("Audio:", r.stderr)   # the bounce and break sounds
 
 
+
+class WindsorTests(unittest.TestCase):
+    def test_fetch_and_match(self):
+        import http.server, threading, windsor
+        acct = "_000Zqu"   # Windsor's account_id is an internal code; the @name is in username
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                from urllib.parse import urlparse, parse_qs
+                q = parse_qs(urlparse(self.path).query)
+                if q["api_key"] != ["k"]:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                if "username" in q["fields"][0]:
+                    rows = [{"account_id": acct, "username": "founditfirst108", "total_followers_count": 65}]
+                else:
+                    rows = [{"account_id": acct, "video_id": "v1", "video_caption": "What if the Moon disappeared "
+                             "overnight? Tides would collapse and nights go dark #whatif #space", "video_views_count": 5400,
+                             "video_new_followers": 31, "video_likes": 300},
+                            {"account_id": acct, "video_id": "v2", "video_caption": "Totally different cat video",
+                             "video_views_count": 10, "video_new_followers": 0, "video_likes": 1}]
+                body = json.dumps({"data": rows}).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        old = windsor.API_BASE
+        windsor.API_BASE = f"http://127.0.0.1:{srv.server_port}"
+        try:
+            with self.assertRaises(windsor.WindsorError):
+                windsor.fetch("bad")
+            data = windsor.fetch("k")
+            self.assertEqual(data["accounts"], {"founditfirst108": 65})
+            self.assertEqual(data["videos"][0]["account"], "founditfirst108")
+            made = [{"name": "a.mp4", "title": "What if the Moon disappeared?",
+                     "caption": "What if the Moon disappeared overnight? Tides would collapse and nights go dark\n\n#fyp"},
+                    {"name": "b.mp4", "title": "Bees see ultraviolet", "caption": "Bees see a hidden world of colors"}]
+            pairs = windsor.match_videos(made, data["videos"], "@FoundItFirst108")
+            self.assertEqual([(m["name"], v["id"]) for m, v in pairs], [("a.mp4", "v1")])
+            self.assertEqual(windsor.match_videos(made, data["videos"], "someoneelse"), [])
+        finally:
+            windsor.API_BASE = old
+            srv.shutdown()
+
 if __name__ == "__main__":
     unittest.main()

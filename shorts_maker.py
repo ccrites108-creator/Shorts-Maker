@@ -102,6 +102,7 @@ DEFAULT_SETTINGS = {
     "higgsfield_key_secret": "",
     "tiktok_client_key": "",         # only for sending videos to your TikTok drafts (developers.tiktok.com)
     "tiktok_client_secret": "",
+    "windsor_api_key": "",           # optional: reads real TikTok numbers from Windsor.ai
 }
 
 # The looks you can pick for AI pictures: key -> (name shown on the page, words given to the picture model)

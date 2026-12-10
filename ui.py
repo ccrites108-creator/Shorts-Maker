@@ -667,6 +667,20 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
         TikTok may ask you to submit the app for review before others can use it. For your own accounts you can add them as test users in the developer portal while it's in review.
       </details>
     </div>
+    <div class="field">
+      <label for="windsorKey">Windsor.ai API key (optional, reads your real TikTok numbers)</label>
+      <div class="row"><input id="windsorKey" type="password" autocomplete="off" placeholder="Paste your key here" style="flex:1;min-width:220px">
+        <button class="ghost" id="windsorSync" type="button">Sync TikTok stats now</button></div>
+      <div class="hint" id="windsorMsg"></div>
+      <details class="hint" style="margin-top:8px"><summary>Where to find it</summary>
+        <ol style="margin:8px 0 0;padding-left:20px">
+          <li>Sign in at <a href="https://onboard.windsor.ai" target="_blank" rel="noopener">onboard.windsor.ai</a>. Your TikTok account should already be connected under <b>TikTok Organic</b>.</li>
+          <li>Open your account menu (top right) and copy the <b>API key</b>. It's also shown in the example URL on the <b>Data preview</b> page, after <code>api_key=</code>.</li>
+          <li>Paste it here, click <b>Save settings</b>, then <b>Sync TikTok stats now</b>.</li>
+        </ol>
+        After that, the growth agents read views and new followers for your posted videos every 3 hours, so you don't have to type them in, and each district shows how close you are to 1,000 followers.
+      </details>
+    </div>
     <button class="ghost" id="save">Save settings</button>
     <span class="hint" id="saved" style="margin-left:10px"></span>
   </div>
@@ -803,6 +817,8 @@ async function loadSettings() {
   $('model').value = s.ollama_model;
   $('hfid').placeholder = s.has_hf_key ? 'Key saved. Paste a new one to replace it.' : 'Key ID';
   $('hfsecret').placeholder = s.has_hf_key ? 'Saved' : 'Key secret';
+  $('windsorKey').placeholder = s.has_windsor_key ? 'Key saved. Paste a new one to replace it.' : 'Paste your key here';
+  $('windsorMsg').textContent = s.windsor_message || '';
   $('ttkey').placeholder = s.has_tiktok_app ? 'Saved. Paste a new one to replace it.' : 'Client key';
   $('ttsecret').placeholder = s.has_tiktok_app ? 'Saved' : 'Client secret';
   if (s.tiktok_redirect) $('ttredirect').textContent = s.tiktok_redirect;
@@ -853,6 +869,11 @@ function updateMode() {
 }
 $('mode').onchange = updateMode;
 $('smode').onchange = () => { $('mode').value = $('smode').value; updateMode(); };
+$('windsorSync').onclick = async () => {
+  const b = $('windsorSync'); b.disabled = true; $('windsorMsg').textContent = 'Reading your TikTok numbers from Windsor.ai...';
+  const r = await api('/api/windsor/sync', {});
+  b.disabled = false; $('windsorMsg').textContent = r.error || r.message || '';
+};
 let vidReady = false;
 $('aimotion').onchange = async () => {
   await api('/api/settings', {ai_motion: $('aimotion').value});
@@ -905,9 +926,10 @@ $('save').onclick = async () => {
   await api('/api/settings', {pexels_key: $('pexels').value, pixabay_key: $('pixabay').value,
                               higgsfield_key_id: $('hfid').value, higgsfield_key_secret: $('hfsecret').value,
                               tiktok_client_key: $('ttkey').value, tiktok_client_secret: $('ttsecret').value,
+                              windsor_api_key: $('windsorKey').value,
                               ollama_model: $('model').value, voice: $('voice').value, voice_picked: voicePicked,
                               voice_speed: $('vspeed').value});
-  $('pexels').value = ''; $('pixabay').value = ''; $('hfid').value = ''; $('hfsecret').value = ''; $('ttkey').value = ''; $('ttsecret').value = '';
+  $('pexels').value = ''; $('pixabay').value = ''; $('hfid').value = ''; $('hfsecret').value = ''; $('ttkey').value = ''; $('ttsecret').value = ''; $('windsorKey').value = '';
   $('saved').textContent = 'Saved.'; setTimeout(() => $('saved').textContent = '', 2500);
   loadSettings();
 };
@@ -1600,7 +1622,8 @@ async function loadTown() {
       if (!d.made.length) m.append(el('div', {class: 'hint', style: 'margin:0'}, 'No videos yet.'));
       d.made.forEach(v => { const it = planItem(v, d.tiktok && d.tiktok.connected); if (open.has(v.name)) it.open = true; m.append(it); });
     }
-    box.querySelector('.handle').textContent = d.settings.account || 'Set this district\'s TikTok account below';
+    box.querySelector('.handle').textContent = (d.settings.account || 'Set this district\'s TikTok account below') +
+      (d.tiktok_followers != null ? ` · ${num(d.tiktok_followers)} followers` + (d.tiktok_followers < 1000 ? ` (${num(1000 - d.tiktok_followers)} to go for TikTok Shop)` : ' · TikTok Shop unlocked') : '');
     box.querySelector('.fol').textContent = num(d.followers); box.querySelector('.vws').textContent = num(d.views);
     const acct = box.querySelector('.acct'); if (document.activeElement !== acct) acct.value = d.settings.account || '';
     const times = box.querySelector('.times'); if (document.activeElement !== times) times.value = d.settings.post_times || '';
