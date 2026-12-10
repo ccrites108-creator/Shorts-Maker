@@ -306,7 +306,7 @@ def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style, ug
     guarded(job, work)
 
 
-def run_visualizer(job_id, song_path, bpm, seconds, palette, hook, title, sounds=False):
+def run_visualizer(job_id, song_path, bpm, seconds, palette, hook, title, sounds=False, style=None, feel="medium"):
     """Song Visualizer: one countdown video timed to a song (or to a tempo, for a silent video)."""
     job = JOBS[job_id]
 
@@ -321,7 +321,7 @@ def run_visualizer(job_id, song_path, bpm, seconds, palette, hook, title, sounds
             job.update(pct=pct, message=msg)
         try:
             out, caption = vislib.render(song_path, None, seconds, None, palette, hook, title, progress=progress, bpm=bpm,
-                                         sounds=sounds)
+                                         sounds=sounds, style=style or vislib.DEFAULT_STYLE, feel=feel)
         except vislib.VisualizerError as err:
             raise sm.PipelineError(str(err))
         name = os.path.basename(out)
@@ -1224,7 +1224,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Couldn't read that song file."}, 400)
         elif not bpm or not 40 <= bpm <= 220:
             return self.send_json({"error": "Pick a song file, or type the song's BPM (40 to 220) for a silent video."}, 400)
+        style = body.get("style") if body.get("style") in ("rainbow", "tunnel") else None
+        feel = body.get("feel") if body.get("feel") in ("chill", "medium", "hype") else "medium"
         self.start("visualizer", run_visualizer, song_path, bpm, seconds, palette, hook, title, body.get("sounds") is True,
+                   style, feel,
                    message="Listening to the song...")
 
     def post_resume(self, body):

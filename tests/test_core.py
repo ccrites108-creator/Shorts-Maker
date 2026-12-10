@@ -485,15 +485,17 @@ class VisualizerTests(unittest.TestCase):
         rng = random.Random(1)
         beats = vis.detect_beats(None, n / vis.FPS - 1, bpm=120)
         self.assertAlmostEqual(beats[1] - beats[0], 0.5)
-        path, broken, spins, hits = vis.simulate(feat, 230, rng, vis.Rings(rng), quiet_until=2.5, beats=beats)
-        self.assertEqual(len(hits), len(beats))
-        for (f, p, s), b in zip(hits, beats):                   # every hit is on a beat, at the wall
-            self.assertEqual(f, round(b * vis.FPS))
-            self.assertAlmostEqual(float(np.hypot(*p)), 230 - 13, places=3)
+        path, broken, spins, hits, riding = vis.simulate(feat, 230, rng, vis.Rings(rng), quiet_until=2.5,
+                                                         beats=beats, total=180)
+        beat_frames = {round(b * vis.FPS) for b in beats}
+        self.assertTrue(hits)
+        for f, p, s in hits:                                      # every wall hit lands on a beat
+            self.assertTrue(any(abs(f - b) <= 1 for b in beat_frames), f)
         self.assertEqual(broken[int(2.4 * vis.FPS)], 0)          # nothing breaks in the opening seconds
-        self.assertGreaterEqual(broken[-1], 1800)                 # then it counts all the way down
+        self.assertEqual(broken[-1], 180)                         # then it counts exactly down to 0
         self.assertTrue(all(a <= b for a, b in zip(broken, broken[1:])))
-        self.assertTrue((np.hypot(path[..., 0], path[..., 1]) < 230).all())
+        self.assertTrue(riding.any())                             # it rides the opening while rings break
+        self.assertTrue((np.hypot(path[..., 0], path[..., 1]) < 240).all())
 
     def test_beats_found_in_a_song(self):
         import visualizer as vis

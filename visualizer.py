@@ -121,29 +121,37 @@ def analyse(samples, start, seconds, bands=64):
     return {"spec": smooth, "bass": bass, "energy": norm(level, 90), "onset": norm(flux, 98), "frames": n}
 
 
-def make_beat(bpm, seconds, path):
-    """A plain drum loop at the song's tempo. Used to time the visuals when you'll add the real song
-    in TikTok (its sound library is licensed, so it's the safe way to use famous songs)."""
+FEELS = ("chill", "medium", "hype")
+
+
+def make_beat(bpm, seconds, path, feel="medium"):
+    """A plain drum loop at the song's tempo, used only to time the visuals (it isn't put in the video).
+    feel shapes it: chill = soft and sparse, medium = a steady groove, hype = hard hits and fills."""
     n = int((seconds + 1) * SR)
-    t = np.arange(n) / SR
     out = np.zeros(n, np.float32)
     beat = 60.0 / bpm
     rng = np.random.default_rng(7)
+    kick_amp = {"chill": 0.45, "medium": 0.8, "hype": 1.0}.get(feel, 0.8)
     for i in range(int(seconds / beat) + 2):
         s0 = int(i * beat * SR)
-        intro = i < 4  # quiet first bar, then the drop
-        seg = np.arange(min(int(0.35 * SR), n - s0)) / SR
-        if seg.size == 0:
+        if s0 >= n:
             break
-        if not intro:  # kick
-            out[s0:s0 + seg.size] += np.sin(2 * np.pi * (50 + 90 * np.exp(-seg * 30)) * seg) * np.exp(-seg * 9) * 0.9
+        intro = i < 4  # quiet first bar, then the drop
+        bar = i // 4
+        seg = np.arange(min(int(0.35 * SR), n - s0)) / SR
+        build = 0.6 + 0.4 * (0.5 + 0.5 * math.sin(bar * 0.9))       # sections get louder and softer
+        kick_here = not intro and (feel != "chill" or i % 2 == 0)
+        if kick_here:
+            out[s0:s0 + seg.size] += (np.sin(2 * np.pi * (50 + 90 * np.exp(-seg * 30)) * seg) * np.exp(-seg * 9)
+                                      * kick_amp * build)
         if i % 2 == 1:  # snare / clap
             k = seg[:int(0.2 * SR)]
-            out[s0:s0 + k.size] += rng.standard_normal(k.size) * np.exp(-k * 18) * (0.25 if intro else 0.55)
-        for half in (0, 0.5):  # hats
+            out[s0:s0 + k.size] += rng.standard_normal(k.size) * np.exp(-k * 18) * (0.2 if intro else 0.5 * kick_amp)
+        hats = (0, 0.5) if feel != "hype" else (0, 0.25, 0.5, 0.75)
+        for half in hats:
             h0 = s0 + int(half * beat * SR)
             k = seg[:int(0.05 * SR)][:max(0, n - h0)]
-            out[h0:h0 + k.size] += rng.standard_normal(k.size) * np.exp(-k * 90) * 0.15
+            out[h0:h0 + k.size] += rng.standard_normal(k.size) * np.exp(-k * 90) * (0.08 if feel == "chill" else 0.15)
     out = np.clip(out, -1, 1)
     subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", path],
                    input=out.tobytes(), check=True)
@@ -158,32 +166,50 @@ def make_beat(bpm, seconds, path):
 # becomes the wall. When the openings of many rings line up, the ball tears through them in a rush.
 # The music sets the pace: louder = faster ball and wider openings, so the drops follow the song.
 
-RING_SPACING = 7.0        # pixels between rings on screen (at 1080 wide)
-SUBSTEPS = 8              # physics steps per frame; also the most rings that can break in one frame
+SUBSTEPS = 8              # physics steps per frame
+
+# Two looks. "rainbow": a couple of hundred thin rainbow rings with swirling crescent openings and a small
+# glowing ball, counting down steadily. "tunnel": thousands of rings in one color streaming past like a
+# tunnel, a white comet ball and a fast countdown.
+STYLES = {
+    "rainbow": {"total": (140, 240), "twist": (0.010, 0.018), "wave": (0.2, 0.45), "spacing": 6.0,
+                "open": (0.16, 0.16), "ball": 9, "trail": 3},
+    "tunnel": {"total": (1800, 3200), "twist": (0.0015, 0.003), "wave": (0.4, 0.9), "spacing": 7.0,
+               "open": (0.42, 0.45), "ball": 13, "trail": 6},
+}
+DEFAULT_STYLE = "rainbow"
 
 
 class Rings:
     """Where each ring's opening is, and how wide it is."""
 
-    def __init__(self, rng):
-        self.twist = rng.uniform(0.0015, 0.003) * rng.choice((-1, 1))  # how the openings spiral outward
-        self.wave = rng.uniform(0.4, 0.9)
-        self.wave_len = rng.uniform(250, 450)
+    def __init__(self, rng, style=DEFAULT_STYLE):
+        st = STYLES[style]
+        self.style = style
+        self.twist = rng.uniform(*st["twist"]) * rng.choice((-1, 1))  # how the openings spiral outward
+        self.wave = rng.uniform(*st["wave"])
+        self.wave_len = rng.uniform(250, 450) if style == "tunnel" else rng.uniform(60, 120)
         self.base = rng.uniform(0, 2 * math.pi)
+        self.open_base, self.open_loud = st["open"]
         self.jitter = np.array([rng.uniform(-1, 1) for _ in range(20000)], np.float32)
+        self.jit_a = 0.03 if style == "tunnel" else 0.01
 
     def center(self, k, spin):
         k = np.asarray(k, np.float32)
         return (self.base + k * self.twist + self.wave * np.sin(k / self.wave_len * 2 * math.pi)
-                + spin + 0.03 * self.jitter[np.asarray(k, int) % self.jitter.size])
+                + spin + self.jit_a * self.jitter[np.asarray(k, int) % self.jitter.size])
 
     def half_width(self, k, open_amount):
         k = np.asarray(k, int)
         return open_amount * (1 + 0.12 * self.jitter[(k * 7 + 3) % self.jitter.size])
 
+    def opening(self, energy):
+        """Half width of the openings (radians) for a given loudness."""
+        return self.open_base + self.open_loud * float(energy)
+
 
 def opening(energy):
-    """How wide the openings are (radians, half width) for a given loudness."""
+    """Tunnel-style opening width (kept for older callers)."""
     return 0.42 + 0.45 * energy
 
 
@@ -233,75 +259,184 @@ def detect_beats(onset, seconds, bpm=None):
     return beats
 
 
+def _wall_distance(p, v, wall):
+    """How far the ball travels from p along unit direction v before it reaches the wall."""
+    b = float(np.dot(p, v))
+    c = float(np.dot(p, p)) - wall * wall
+    return -b + math.sqrt(max(0.0, b * b - c))
+
+
 def simulate(feat, rd, rng, rings, quiet_until=2.5, beats=None, total=None):
-    """Plan the ball so it hits the wall exactly on the beats. On many beats it lands in the
-    opening and smashes through a burst of rings (more on stronger beats); otherwise it bounces.
-    Returns per-frame ball positions (SUBSTEPS per frame), rings broken by each frame, the
-    openings' spin per frame, and the hits [(frame, position, strength)]."""
+    """Plan the whole video's ball, the way the format plays:
+
+    * Flying: the ball shoots across the inside in straight lines, with a long comet tail, and each wall
+      hit lands on a beat (its speed is set so it reaches the wall exactly on the next beat).
+    * Riding: when it hits the wall right where the opening is, it slips into it and rides there while
+      the rings stream past and shatter one after another (faster when the song is louder, with a
+      surge on every beat). It drops back inside on a beat and goes looking for the opening again.
+    * Nothing breaks before quiet_until; the last ride runs to the end and lands exactly on 0.
+    * total: how many rings there are (the starting number).
+
+    Returns (path, broken_at, spins, hits, riding): ball positions (SUBSTEPS per frame), rings broken
+    by each frame, the openings' spin per frame, wall hits [(frame, position, strength)] and, per
+    frame, 0 when flying or +1/-1 (direction it slides) when riding."""
     n = feat["frames"]
-    energy = feat["energy"]
-    onset = feat.get("onset", energy)
-    spins = np.cumsum((0.35 + 0.9 * np.asarray(energy, np.float64)) / FPS)
+    energy = np.asarray(feat["energy"], np.float64)
+    onset = np.asarray(feat.get("onset", energy), np.float64)
+    spins = np.cumsum((0.3 + 0.8 * energy) / FPS)
     end_t = n / FPS
     if beats is None:
         beats = [k * 0.5 for k in range(1, int(end_t / 0.5) + 1)]
-    beats = [b for b in beats if 0.15 < b <= end_t - 1 / FPS]
+    beats = [b for b in beats if 0.2 < b < end_t - 0.05]
     if not beats:
-        beats = [end_t - 1 / FPS]
+        beats = [end_t / 2]
+    beat_frames = {min(n - 1, int(round(b * FPS))) for b in beats}
+
+    def strength(t):
+        f = min(n - 1, int(round(t * FPS)))
+        return min(1.0, 0.5 * onset[f] + 0.6 * energy[f])
+
+    def next_beat(t, min_gap=0.22):
+        for b in beats:
+            if b >= t + min_gap:
+                return b
+        return None
+
+    total = total or 200
     wall = rd - 13
-    strength = [min(1.0, 0.5 * float(onset[min(n - 1, int(round(b * FPS)))])
-                    + 0.6 * float(energy[min(n - 1, int(round(b * FPS)))])) for b in beats]
-    # which beats break rings: none in the opening seconds, the last one always (it finishes the count)
-    smash = [b >= quiet_until and rng.random() < 0.35 + 0.6 * s for b, s in zip(beats, strength)]
-    smash[-1] = True
-    total = total or rng.randint(1800, 3200)
-    weights = [(0.3 + s ** 1.5) if m else 0 for s, m in zip(strength, smash)]
-    wsum = sum(weights) or 1.0
-    counts = [int(total * w / wsum) for w in weights]
-    counts[-1] += total - sum(counts)
-    # waypoints: where the ball is at each beat
+    ride_r = rd + 3
+    path = np.zeros((n * SUBSTEPS, 2))
+    broken_f = np.zeros(n)
+    riding = np.zeros(n, np.int8)
+    hits = []
+    finish_from = max(quiet_until + 1.0, end_t - 4.5)   # from here on it rides to the end
+    stop_t = end_t - 0.9                                # the count is 0 here
+    rides_done, beats_since_ride = 0, 99
+    ride_time = 0.0
+    # base breaking speed, so that riding about half the time from the first drop uses up all the rings
+    mean_level = float(np.mean(0.4 + 1.2 * energy ** 1.2))
+    base_rate = total / max(1.0, (stop_t - quiet_until) * 0.55 * mean_level)
+
+    # start: a gentle shot from just above the middle toward the wall, landing on the first beat
+    p = np.array([0.0, -rd * 0.25])
+    t = 0.0
     a = rng.uniform(0, 2 * math.pi)
-    points = [(0.0, np.array([0.0, rd * 0.3]))]
-    hits, broken = [], 0
-    for i, (b, m) in enumerate(zip(beats, smash)):
-        f = min(n - 1, int(round(b * FPS)))
-        center = float(rings.center(broken, spins[f]))
-        half = float(rings.half_width(broken, opening(float(energy[f]))))
-        if m:
-            a = center + rng.uniform(-0.5, 0.5) * half
-        else:
-            a = a + math.pi + rng.uniform(-1.1, 1.1)
-            diff = (a - center + math.pi) % (2 * math.pi) - math.pi
-            if abs(diff) < half + 0.15:             # keep plain bounces off the opening
-                a = center + math.copysign(half + 0.3 + rng.uniform(0, 0.8), diff or 1)
-        p = np.array([math.cos(a), math.sin(a)]) * wall
-        points.append((b, p))
-        hits.append((f, p, strength[i]))
-        broken += counts[i]
-    # ball path: straight lines between the beat points
-    times = np.array([t for t, _ in points])
-    xs = np.array([p[0] for _, p in points])
-    ys = np.array([p[1] for _, p in points])
-    sub_t = (np.arange(n * SUBSTEPS) + 1) / (FPS * SUBSTEPS)
-    path = np.stack([np.interp(sub_t, times, xs), np.interp(sub_t, times, ys)], axis=1).reshape(n, SUBSTEPS, 2)
-    # rings break in a quick burst right after each smash beat
-    broken_at = np.zeros(n, np.int64)
-    done = 0
-    for i, (b, c) in enumerate(zip(beats, counts)):
-        if not c:
-            continue
-        f0 = int(round(b * FPS))
-        nxt = beats[i + 1] if i + 1 < len(beats) else end_t
-        span = max(1, min(int(0.6 * (nxt - b) * FPS), 12))
-        for k in range(span):
-            if f0 + k < n:
-                broken_at[f0 + k] += int(round(c * (1 - (1 - (k + 1) / span) ** 2))) - int(round(c * (1 - (1 - k / span) ** 2)))
-        done += c
-    broken_at = np.cumsum(broken_at)
-    broken_at = np.minimum(broken_at, total)
-    if broken_at[-1] < total:
-        broken_at[-1] = total
-    return path, broken_at, spins, hits
+    target_t = beats[0]
+    target_is_beat = True
+    mode = "fly"
+    broken = 0.0
+    ride_until, ride_angle, ride_dir = 0.0, 0.0, 1
+    dt = 1.0 / (FPS * SUBSTEPS)
+    v = np.array([math.cos(a), math.sin(a)])
+    dist = _wall_distance(p, v, wall)
+    speed = dist / max(0.05, target_t - t)
+
+    for i in range(n * SUBSTEPS):
+        t = (i + 1) * dt
+        f = min(n - 1, int(t * FPS))
+        spin = spins[f]
+        if mode == "fly":
+            p = p + v * speed * dt
+            if np.hypot(*p) >= wall or t >= target_t:
+                p = p / max(1e-6, np.hypot(*p)) * wall
+                hit_a = math.atan2(p[1], p[0])
+                k = int(broken)
+                c = float(rings.center(k, spin))
+                half = float(rings.half_width(k, rings.opening(energy[f])))
+                diff = (hit_a - c + math.pi) % (2 * math.pi) - math.pi
+                if target_is_beat:
+                    hits.append((f, p.copy(), strength(t)))
+                beats_since_ride += 1
+                if t >= quiet_until and abs(diff) < half * 0.9 and t < stop_t:
+                    mode = "ride"
+                    ride_angle = hit_a
+                    ride_dir = 1 if rng.random() < 0.5 else -1
+                    loud = float(energy[f])
+                    nb = int(rng.uniform(4, 9) + 10 * loud)          # ride for this many beats
+                    later = [b for b in beats if b > t]
+                    ride_until = later[min(nb, len(later) - 1)] if later else end_t
+                    if t >= finish_from:
+                        ride_until = end_t
+                    rides_done += 1
+                    beats_since_ride = 0
+                else:
+                    # bounce: pick where to land on the next beat
+                    tb = next_beat(t)
+                    target_is_beat = tb is not None
+                    tb = tb or end_t + 1.0
+                    f_b = min(n - 1, int(tb * FPS))
+                    want_opening = t >= quiet_until - 0.6 and (beats_since_ride >= rng.choice((1, 2, 2, 3))
+                                                                or t >= finish_from - 0.6)
+                    if want_opening:
+                        land = float(rings.center(int(broken), spins[f_b])) + rng.uniform(-0.4, 0.4) * float(
+                            rings.half_width(int(broken), rings.opening(energy[f_b])))
+                    else:
+                        land = hit_a + math.pi + rng.uniform(-1.2, 1.2)
+                        c_b = float(rings.center(int(broken), spins[f_b]))
+                        h_b = float(rings.half_width(int(broken), rings.opening(energy[f_b])))
+                        d_b = (land - c_b + math.pi) % (2 * math.pi) - math.pi
+                        if abs(d_b) < h_b + 0.2 and t < quiet_until - 0.6:
+                            land = c_b + math.copysign(h_b + 0.5, d_b or 1.0)
+                    if abs((land - hit_a + math.pi) % (2 * math.pi) - math.pi) < 0.6:
+                        land = hit_a + math.pi
+                    q = np.array([math.cos(land), math.sin(land)]) * wall
+                    v = (q - p) / np.hypot(*(q - p))
+                    speed = float(np.hypot(*(q - p))) / max(0.08, tb - t)
+                    if speed > 2600 and next_beat(tb):  # too far for one beat: take two
+                        tb2 = next_beat(tb)
+                        speed = float(np.hypot(*(q - p))) / max(0.08, tb2 - t)
+                        tb = tb2
+                    target_t = tb
+                    p = p - v * 0.5
+        else:  # riding the opening while the rings stream past
+            k = int(broken)
+            c = float(rings.center(k, spin))
+            ride_angle += ((c - ride_angle + math.pi) % (2 * math.pi) - math.pi) * 0.04
+            p = np.array([math.cos(ride_angle), math.sin(ride_angle)]) * ride_r
+            if t < stop_t:
+                if t >= finish_from:                         # last ride: spread what's left to land on 0
+                    rate = max(0.0, (total - broken) / max(dt, stop_t - t))
+                else:
+                    # spread what's left (keeping ~15% for the finish) over the riding still to come
+                    elapsed = max(0.5, t - quiet_until)
+                    ride_frac = min(0.95, max(0.3, ride_time / elapsed))
+                    left = max(0.0, 0.85 * total - broken)
+                    base_rate = left / max(0.5, (finish_from - t) * ride_frac * mean_level)
+                    rate = base_rate * (0.4 + 1.2 * energy[f] ** 1.2)
+                ride_time += dt
+                broken += rate * dt
+                if t < finish_from and f in beat_frames and int((t - dt) * FPS) != f:
+                    broken += base_rate * 0.08 * strength(t)  # a surge on each beat
+                broken = min(broken, total - 1 if t < finish_from else total)
+            else:
+                broken = total
+            riding[f] = ride_dir if ride_dir else 1
+            if t >= ride_until and t < end_t - 0.05:
+                # drop back inside on this beat
+                mode = "fly"
+                inward = -np.array([math.cos(ride_angle), math.sin(ride_angle)])
+                tw = rng.uniform(-0.9, 0.9)
+                v = np.array([inward[0] * math.cos(tw) - inward[1] * math.sin(tw),
+                              inward[0] * math.sin(tw) + inward[1] * math.cos(tw)])
+                p = p / np.hypot(*p) * (wall - 1)
+                tb = next_beat(t)
+                target_is_beat = tb is not None
+                tb = tb or end_t + 1.0
+                speed = _wall_distance(p, v, wall) / max(0.08, tb - t)
+                speed = min(speed, 2600)
+                target_t = tb
+                hits.append((f, p.copy(), strength(t)))
+        path[i] = p
+        broken_f[f] = broken
+    broken_at = np.floor(np.maximum.accumulate(broken_f)).astype(np.int64)
+    # if the ball never made it back into the opening at the end, finish the count over the last moments
+    stop_f = min(n - 1, int(stop_t * FPS))
+    if broken_at[stop_f] < total:
+        f0 = max(0, stop_f - int(0.8 * FPS))
+        broken_at[f0:stop_f + 1] = np.linspace(broken_at[f0], total, stop_f + 1 - f0).astype(np.int64)
+    broken_at[stop_f:] = total
+    # land exactly on 0 at stop_t: whatever is left breaks in the last ride's final moments
+    return path.reshape(n, SUBSTEPS, 2), broken_at, spins, hits, riding
 
 
 # --------------------------------------------------------------------------- sound
@@ -350,13 +485,27 @@ def sound_effects(n_frames, broken_at, bounces, zero_frame, sr=44100):
 
 # --------------------------------------------------------------------------- drawing
 
+def _hsv(h, s=0.85, v=1.0):
+    """hue (0..1 array) -> rgb floats."""
+    h = np.asarray(h, np.float32) % 1.0
+    i = np.floor(h * 6).astype(int) % 6
+    f = h * 6 - np.floor(h * 6)
+    p, q, t = v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
+    r = np.choose(i, [v, q, p, p, t, v])
+    g = np.choose(i, [t, v, v, q, p, p])
+    b = np.choose(i, [p, p, t, v, v, q])
+    return np.stack([r, g, b], axis=-1).astype(np.float32)
+
+
 class Scene:
-    def __init__(self, palette, rng, rings, total, width=WIDTH, height=HEIGHT):
+    def __init__(self, palette, rng, rings, total, width=WIDTH, height=HEIGHT, style=DEFAULT_STYLE):
         self.w, self.h = width, height
+        self.style = style
+        self.st = STYLES[style]
         self.k = width / WIDTH  # scale for smaller test renders
         self.cx, self.cy = width / 2, height * 0.5
         self.rd = width * 0.215
-        self.sp = RING_SPACING * self.k
+        self.sp = self.st["spacing"] * self.k
         y, x = np.mgrid[0:height, 0:width].astype(np.float32)
         dx, dy = x - self.cx, y - self.cy
         r = np.hypot(dx, dy)
@@ -368,36 +517,64 @@ class Scene:
         self.accent255 = tuple(PALETTES[palette][2])
         self.rings, self.total, self.rng = rings, total, rng
         self.view = 0.0       # smoothed ring index shown at the wall (rings slide in as they break)
-        self.particles = []   # [x, y, vx, vy, life, max_life, size]
+        self.particles = []   # [x, y, vx, vy, life, max_life, size, (r,g,b)]
         self.visible = int((self.rmax - self.rd) / self.sp) + 3
+        self.hue0 = rng.random()
+        self.hue_step = 1.0 / max(60, min(total, 240)) * 0.9
+        self.wall_rgb = (255, 255, 255)
+        grain = np.random.default_rng(rng.randint(0, 10 ** 6)).random((height, width)).astype(np.float32)
+        self.grain = (grain > 0.985).astype(np.float32) * 0.5
 
-    def background(self, broken, spin, open_amt, bass, energy, fade):
+    def ring_colors(self, ks, t):
+        if self.style == "rainbow":
+            return _hsv(self.hue0 + ks * self.hue_step + t * 0.01, 0.75, 1.0)
+        return np.broadcast_to(self.ring_c, (len(ks), 3))
+
+    def background(self, broken, spin, open_amt, bass, energy, fade, flash=0.0, t=0.0):
         self.view += (broken - self.view) * 0.45
         rd = self.rd
         u = (self.radius - rd) / self.sp                       # rings out from the wall
         frac = np.abs(u - np.round(u))
-        line = np.clip(1 - frac * 2.4, 0, 1) ** 1.6
+        width = 2.4 if self.style == "tunnel" else 2.0
+        line = np.clip(1 - frac * width, 0, 1) ** 1.6
         local = np.clip(np.round(u + (self.view - broken)), 0, self.visible - 1).astype(np.int32)
         ks = broken + np.arange(self.visible)
         exists = ks < self.total
-        env = 0.5 + 0.5 * (0.5 + 0.5 * np.sin(u * self.sp / (self.w * 0.42) * 2 * math.pi + 1.2))
-        env = env * (0.75 + 0.45 * bass) * fade * np.clip(u + 0.5, 0, 1)
+        if self.style == "tunnel":
+            env = 0.5 + 0.5 * (0.5 + 0.5 * np.sin(u * self.sp / (self.w * 0.42) * 2 * math.pi + 1.2))
+            env = env * (0.75 + 0.45 * bass + 0.6 * flash)
+        else:
+            env = (0.55 + 0.25 * bass + 0.4 * flash) * (0.65 + 0.35 * np.exp(-np.clip(u, 0, None) / 60))
+        env = env * fade * np.clip(u + 0.5, 0, 1)
         ring_val = (line * env).astype(np.float32)
-        # per pixel: which ring, is it still there, and is this pixel in its opening
         loc = local[self.ri]
         centers = self.rings.center(ks, spin).astype(np.float32)
         halves = (self.rings.half_width(ks, open_amt) + 0.004).astype(np.float32)
         diff = np.abs((self.theta - centers[loc] + math.pi) % (2 * math.pi) - math.pi)
         solid = (diff > halves[loc]) & exists[loc]
         a = np.where(solid, ring_val[self.ri], 0)
-        glow = np.exp(-((self.radius - rd) / (8 + 8 * bass)) ** 2) * (0.7 + 0.5 * bass) * fade
+        cols = self.ring_colors(ks, t)
+        wall_col = cols[0] if exists[0] else np.array([0.4, 0.4, 0.4], np.float32)
+        glow_col = self.glow_c if self.style == "tunnel" else np.clip(wall_col * 0.8 + 0.25, 0, 1)
+        self.wall_rgb = tuple(int(c * 255) for c in np.clip(wall_col * 0.6 + 0.45, 0, 1))
+        glow = np.exp(-((self.radius - rd) / (8 + 8 * bass)) ** 2) * (0.7 + 0.5 * bass + 0.5 * flash) * fade
+        halo = np.exp(-((self.radius - rd) / (40 + 30 * bass)) ** 2) * (0.18 + 0.3 * flash) * fade
         glow_px = glow[self.ri]
-        # the wall ring itself also has its opening cut out of the glow
         wall_open = np.abs((self.theta - centers[0] + math.pi) % (2 * math.pi) - math.pi) < halves[0]
         glow_px = np.where(wall_open | ~exists[0], glow_px * 0.08, glow_px)
-        img = a[..., None] * self.ring_c + glow_px[..., None] * self.glow_c
+        if self.style == "rainbow":
+            img = a[..., None] * cols[loc]
+        else:
+            img = a[..., None] * self.ring_c
+        img += glow_px[..., None] * glow_col + halo[self.ri][..., None] * glow_col
         inside = self.ri < rd - 4
-        img[inside] = np.array([0.04, 0.012, 0.035], np.float32) * (1 + 0.6 * bass)
+        if self.style == "tunnel":
+            base = np.array([0.05, 0.015, 0.04], np.float32) * (1 + 0.6 * bass)
+            lilac = np.array([0.5, 0.45, 0.58], np.float32)
+            disc = base * (1 - flash) + lilac * flash
+        else:
+            disc = np.array([0.02, 0.02, 0.04], np.float32) + 0.05 * flash * wall_col
+        img[inside] = disc + self.grain[inside][:, None] * (0.25 + 0.5 * flash) * (disc + 0.1)
         return (np.clip(img, 0, 1) * 255).astype(np.uint8), centers[0], halves[0]
 
     def shatter(self, count, gap_center, gap_half):
@@ -408,7 +585,8 @@ class Scene:
             out = self.rng.uniform(20, 140) * self.k
             life = self.rng.uniform(0.8, 2.2)
             self.particles.append([self.cx + rr * math.cos(a), self.cy + rr * math.sin(a),
-                                   math.cos(a) * out, math.sin(a) * out, life, life, self.rng.choice((1, 1, 2))])
+                                   math.cos(a) * out, math.sin(a) * out, life, life, self.rng.choice((1, 1, 2)),
+                                   self.wall_rgb])
         if len(self.particles) > 2500:
             self.particles = self.particles[-2500:]
 
@@ -416,7 +594,7 @@ class Scene:
         for _ in range(int(6 + 16 * strength)):
             a, s = self.rng.uniform(0, 2 * math.pi), self.rng.uniform(60, 360) * self.k
             life = self.rng.uniform(0.25, 0.7)
-            self.particles.append([x, y, math.cos(a) * s, math.sin(a) * s, life, life, 2])
+            self.particles.append([x, y, math.cos(a) * s, math.sin(a) * s, life, life, 2, self.wall_rgb])
 
     def overlay(self, frame, trail, value, hook, bass, fade):
         im = Image.fromarray(frame)
@@ -431,26 +609,30 @@ class Scene:
             p[4] -= 1 / FPS
             if p[4] > 0:
                 k = min(1.0, p[4] / p[5] * 1.5)
-                c = tuple(int(v * k) for v in self.accent255)
+                base = p[7] if self.style == "rainbow" else self.accent255
+                c = tuple(int(v * k) for v in base)
                 if p[6] == 1:
                     d.point((p[0], p[1]), fill=c)
                 else:
                     d.rectangle((p[0] - 1, p[1] - 1, p[0] + 1, p[1] + 1), fill=c)
                 alive.append(p)
         self.particles = alive
-        if trail is not None:
+        if trail is not None and len(trail):
             pts = [(cx + x, cy + y) for x, y in trail]
+            ball = self.accent255 if self.style == "tunnel" else self.wall_rgb
+            size = self.st["ball"] * self.k
             for i in range(1, len(pts)):
                 k = i / len(pts)
-                c = tuple(int(v * k) for v in self.accent255)
-                d.line((pts[i - 1], pts[i]), fill=c, width=max(1, int(16 * k * self.k)))
+                c = tuple(int(v * k * 0.9) for v in ball)
+                d.line((pts[i - 1], pts[i]), fill=c, width=max(1, int(size * 1.2 * k)))
             bx, by = pts[-1]
-            for rad, k in ((32, 0.14), (20, 0.4), (13, 1.0)):
-                rad *= self.k
-                c = tuple(int(v * k) for v in self.accent255)
-                d.ellipse((bx - rad, by - rad, bx + rad, by + rad), fill=c)
+            for rad, k in ((2.4, 0.15), (1.6, 0.4), (1.0, 1.0)):
+                rr = size * rad
+                c = tuple(int(v * k) for v in ball) if k < 1 else (255, 255, 255)
+                d.ellipse((bx - rr, by - rr, bx + rr, by + rr), fill=c)
         shade = int(255 * fade)
-        d.text((cx, cy), str(value), font=load_font(int(self.w * 0.125)), fill=(shade, shade, shade), anchor="mm")
+        font = int(self.w * (0.125 if self.style == "tunnel" else 0.1))
+        d.text((cx, cy), str(value), font=load_font(font), fill=(shade, shade, shade), anchor="mm")
         if hook:
             d.text((cx, self.h * 0.16), hook, font=load_font(int(self.w * 0.058)), fill=(255, 255, 255),
                    anchor="mm", stroke_width=max(1, int(5 * self.k)), stroke_fill=(0, 0, 0))
@@ -480,20 +662,23 @@ def caption_for(title, hook):
 
 
 def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hook="auto", title=None,
-           start_value=None, progress=None, size=(WIDTH, HEIGHT), bpm=None, sounds=False):
+           start_value=None, progress=None, size=(WIDTH, HEIGHT), bpm=None, sounds=False, style=DEFAULT_STYLE,
+           feel="medium"):
     """Make the video. Returns (video path, caption text).
 
-    The ball hits the wall on every beat. Give a song file to find its beats and put the song in the
-    video, or just a bpm (no song) to time it to that tempo with no sound: then add the song in
-    TikTok's sound picker when you post. sounds=True adds the bounce/break sound effects.
-    start_value is ignored."""
+    The ball's moves follow the song: wall hits land on beats, it rides the openings longer and breaks
+    rings faster in loud parts, and everything flashes on strong beats. Give a song file to find its
+    beats and loudness and put the song in the video, or just a bpm and a feel (chill, medium or hype)
+    for a silent video you add the song to in TikTok. sounds=True adds bounce/break sound effects.
+    style: "rainbow" or "tunnel". start_value: how many rings (default: picked for the style)."""
     progress = progress or (lambda pct, msg: None)
     has_song = song is not None
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     if not has_song:
         if not bpm:
             raise VisualizerError("Pick a song file, or enter the song's BPM.")
-        song = make_beat(float(bpm), seconds, os.path.join(OUTPUT_DIR, f"beat-{int(bpm)}.wav"))
+        feel = feel if feel in FEELS else "medium"
+        song = make_beat(float(bpm), seconds, os.path.join(OUTPUT_DIR, f"beat-{int(bpm)}-{feel}.wav"), feel)
         start = 0.0
     title = title or os.path.splitext(os.path.basename(song))[0]
     seed = f"{title}|{datetime.date.today().isoformat()}"
@@ -506,13 +691,29 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
         start = pick_start(samples, seconds)
     feat = analyse(samples, start, seconds)
     progress(5, "Bouncing the ball...")
-    rings = Rings(rng)
+    style = style if style in STYLES else DEFAULT_STYLE
+    rings = Rings(rng, style)
     rd = size[0] * 0.215
     n = feat["frames"]
     beats = detect_beats(feat["onset"], seconds, bpm if not has_song else None)
+    if not has_song and feel == "chill":
+        beats = beats[1::2]                            # chill songs: the ball moves on every other beat
     beats = [b for b in beats if b <= seconds - 0.9]   # the count hits 0 about a second before the end
-    path, broken_at, spins, bounces = simulate(feat, rd, rng, rings, quiet_until=2.5, beats=beats)
-    total = int(broken_at[-1]) or 1
+    total = int(start_value or rng.randint(*STYLES[style]["total"]))
+    path, broken_at, spins, bounces, riding = simulate(feat, rd, rng, rings, quiet_until=2.5, beats=beats,
+                                                       total=total)
+    # a flash that pops on each beat and fades, bigger on strong beats and on the first drop
+    flash = np.zeros(n, np.float32)
+    first_break = int(np.argmax(broken_at > 0)) if broken_at[-1] > 0 else -1
+    for b in beats:
+        f0 = int(round(b * FPS))
+        if f0 >= n:
+            continue
+        amp = 0.25 + 0.45 * float(feat["onset"][f0])
+        if abs(f0 - first_break) <= 2:
+            amp = 1.0
+        k = np.arange(min(n - f0, int(0.6 * FPS)))
+        flash[f0:f0 + k.size] = np.maximum(flash[f0:f0 + k.size], amp * np.exp(-k / (0.12 * FPS)))
     zero_at = int(np.argmax(broken_at >= total))
     play = n
 
@@ -543,13 +744,14 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
     cmd = [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
            "-r", str(FPS), "-i", "-", *audio_in, *audio_map, *audio_codec, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
            "-pix_fmt", "yuv420p", "-shortest", "-movflags", "+faststart", out_path]
-    scene = Scene(palette, rng, rings, total, *size)
+    scene = Scene(palette, rng, rings, total, *size, style=style)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     bounce_at = {}
     for f, p, e in bounces:
         bounce_at.setdefault(f, []).append((p, e))
     flat = path.reshape(-1, 2)
-    trail_len = 9
+    trail_len = STYLES[style]["trail"] * SUBSTEPS
+    ride_angle = None
     try:
         prev = 0
         for f in range(n):
@@ -560,8 +762,9 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
             bass = float(feat["bass"][f])
             done = f >= zero_at and broken >= total
             fade = 1.0 if not done else max(0.0, 1 - (f - zero_at) / (0.8 * FPS))
-            open_amt = opening(float(feat["energy"][fi]))
-            frame, gap_c, gap_h = scene.background(broken, float(spins[fi]), open_amt, bass, e, 1.0)
+            open_amt = rings.opening(float(feat["energy"][fi]))
+            frame, gap_c, gap_h = scene.background(broken, float(spins[fi]), open_amt, bass, e, 1.0,
+                                                   flash=float(flash[f]) * (0 if done else 1), t=f / FPS)
             if broken > prev:
                 scene.shatter(broken - prev, float(gap_c), float(gap_h))
             if f == zero_at:
@@ -571,6 +774,16 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
                 scene.spark(scene.cx + p[0], scene.cy + p[1], s)
             hi = (fi + 1) * SUBSTEPS
             trail = flat[max(0, hi - trail_len):hi] if live and not done else None
+            if trail is not None and riding[fi]:
+                # riding: the ball sits in the opening as drawn, and its tail curves back along the wall
+                ra = math.atan2(flat[hi - 1][1], flat[hi - 1][0])
+                ride_angle = ra if ride_angle is None else ra
+                rr = rd + 3 * scene.k
+                arc = 0.05 + 0.02 * STYLES[style]["trail"] * (0.5 + e)
+                trail = [(rr * math.cos(ride_angle - riding[fi] * arc * (1 - j / 8)),
+                          rr * math.sin(ride_angle - riding[fi] * arc * (1 - j / 8))) for j in range(9)]
+            else:
+                ride_angle = None
             show_hook = hook if f / FPS < 3.0 else ""
             im = scene.overlay(frame, trail, max(0, total - broken), show_hook, bass, max(0.4, fade))
             proc.stdin.write(im.tobytes())
@@ -610,9 +823,12 @@ def main():
     ap.add_argument("--hook", default="auto", help='text at the top for the first 3 seconds, "" for none')
     ap.add_argument("--title", default=None)
     ap.add_argument("--sounds", action="store_true", help="add bounce and break sound effects")
+    ap.add_argument("--style", default=DEFAULT_STYLE, choices=list(STYLES))
+    ap.add_argument("--feel", default="medium", choices=FEELS, help="with --bpm: how energetic the song is")
+    ap.add_argument("--rings", type=int, default=None, help="how many rings (the starting number)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    out, caption = render(a.song, a.out, a.seconds, a.start, a.palette, a.hook, a.title, bpm=a.bpm, sounds=a.sounds,
+    out, caption = render(a.song, a.out, a.seconds, a.start, a.palette, a.hook, a.title, start_value=a.rings, bpm=a.bpm, sounds=a.sounds, style=a.style, feel=a.feel,
                           progress=lambda p, m: print(f"{p:3d}% {m}", end="\r"))
     print(f"\nSaved {out}\n\n{caption}")
 
