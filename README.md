@@ -16,7 +16,7 @@ Free, open source (MIT) and everything runs on your own computer.
 - **Send to TikTok drafts**: connect each district to its own TikTok account (official TikTok API, free; set up your TikTok app once in Settings). At each video's posting time the Publisher agent sends it to your TikTok drafts; you get a notification, paste the caption and tap Post.
 - **AI creator (UGC) hooks**: the first scene shows a creator talking to the camera. *Free creator* makes your creator photo talk along with the voice, on your own computer. *Higgsfield creator* (optional, paid) turns the photo into a real AI video of the person holding the product and saying the hook, with lip-sync (Kling 2.6 through the Higgsfield API, key in Settings). Switch it per Agent Town district or on the TikTok Shop tab.
 - **TikTok Shop mode**: add a product (name, features, price, photos) and get 1, 3 or 6 sales videos in one click, each in a different style (3 reasons, problem then fix, viral find, old vs new, demo, gift idea). The script only uses the features you enter, product photos appear in the hook and ending, and each video comes with a caption and hashtags ready to paste.
-- **Song Visualizer** (a daily "wait for 0" video): a glowing ball is trapped inside thousands of neon rings, each with a turning opening. When the ball slips through one, that ring shatters and the number in the middle (rings left) drops; louder parts of the song make it tear through faster. Original bounce, break and finish sounds are synced to the ball. Use your own song file (mixed in), or give the song's BPM and add the song from TikTok's licensed sound library when you post. Also from the command line: `python visualizer.py --bpm 110 --title "Song name"`.
+- **Song Visualizer** (a daily "wait for 0" video): a glowing ball is trapped inside thousands of neon rings, each with a turning opening. The ball hits the wall on every beat of the song (found in your song file, or from the BPM you type); when it lands in the opening it smashes through a burst of rings and the number in the middle (rings left) drops. Upload a song file to put the song in the video, or give the BPM for a silent video and add the song from TikTok's licensed sound library when you post. Optional bounce sounds. Also from the command line: `python visualizer.py --bpm 110 --title "Song name"`.
 - 30-90 second videos, subscribe / follow / both intro buttons, resume after a failure, auto-update, dark theme.
 
 ## Install
@@ -41,7 +41,7 @@ It keeps itself up to date **while it's open**: every 2 minutes it checks GitHub
 | `town.py` | Agent Town: districts, crews, orders, autopilot and daily limits |
 | `tiktok.py` | TikTok sign-in (Login Kit for Desktop, PKCE) and uploading to drafts |
 | `ugc.py` | AI creator hooks: free talking photo and the Higgsfield client |
-| `visualizer.py` | Song Visualizer: audio analysis, the ring-escape physics, bounce sounds and drawing |
+| `visualizer.py` | Song Visualizer: beat detection, the ring-escape ball, optional bounce sounds and drawing |
 | `shop.py` | TikTok Shop product formats, prompt, captions, saved products |
 | `shorts_maker.py` | Script writing, voice, visuals, video building |
 | `ai_images.py` | Local AI picture setup and generation |
