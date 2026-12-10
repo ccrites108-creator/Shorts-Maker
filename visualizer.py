@@ -1,13 +1,13 @@
 """Song Visualizer: a "wait for 0" ring-escape video timed to a song.
 
 Hundreds to thousands of thin neon rings surround a glowing ball. Each ring has an opening that
-slowly turns. The ball bounces inside the innermost ring; when it hits the wall where the opening is,
-it slips through, that ring shatters into dust and the number in the middle (rings left) drops.
-When openings line up the ball tears through hundreds of rings in a rush. The music sets the pace:
-louder parts make the ball faster and the openings wider. Viewers stay to see it hit 0.
+slowly turns. The ball hits the wall on every beat of the song. On many beats it lands right in the
+opening and smashes through a burst of rings (more on stronger beats), and the number in the middle
+(rings left) drops; otherwise it bounces. Viewers stay to see it hit 0.
 
-Sound: original bounce "bloops", a rising "tink" run as rings break and a chime at 0, mixed under
-your song file, or on their own so you can add the song from TikTok's licensed sound library.
+Sound: your song file goes in the video. With just a BPM the video has no sound, and you add the
+song from TikTok's licensed sound library when you post. Optional (--sounds): original bounce
+"bloops", a rising "tink" run as rings break and a chime at 0.
 
 Everything is drawn here with numpy + Pillow and encoded with FFmpeg, so it is free and runs offline.
 
@@ -187,56 +187,121 @@ def opening(energy):
     return 0.42 + 0.45 * energy
 
 
-def simulate(feat, rd, rng, rings, quiet_until=0.0):
-    """Run the whole video's physics first. Returns per-frame ball positions, ring count broken by
-    each frame, the openings' spin per frame, and the wall bounces."""
+def detect_beats(onset, seconds, bpm=None):
+    """Beat times (seconds). With a bpm it's an exact grid (for adding the song in TikTok);
+    otherwise the tempo and beats are found in the song's onsets."""
+    if bpm:
+        step = 60.0 / bpm
+        while step < 0.33:          # very fast songs: hit on every other beat
+            step *= 2
+        return [k * step for k in range(1, int(seconds / step) + 1)]
+    o = np.asarray(onset, np.float64)
+    o = o - o.mean()
+    lo, hi = int(FPS * 60 / 180), int(FPS * 60 / 60)
+    best, period = -1e9, FPS * 0.5
+    for lag in range(lo, min(hi, o.size // 2) + 1):
+        bpm_here = 60 * FPS / lag
+        score = np.dot(o[:-lag], o[lag:]) * math.exp(-0.5 * (math.log2(bpm_here / 115)) ** 2 / 0.6 ** 2)
+        if score > best:
+            best, period = score, float(lag)
+    # finer tempo: try fractional periods near the best lag
+    cands = np.linspace(period - 0.9, period + 0.9, 37)
+    env = np.asarray(onset, np.float64)
+
+    def grid_score(p, ph):
+        idx = np.round(np.arange(ph, env.size, p)).astype(int)
+        idx = idx[idx < env.size]
+        return env[idx].sum() / max(1, idx.size)
+    best = (-1, period, 0.0)
+    for p in cands:
+        for ph in np.arange(0, p, 0.5):
+            sc = grid_score(p, ph)
+            if sc > best[0]:
+                best = (sc, p, ph)
+    _, period, phase = best
+    while period / FPS < 0.33:
+        period *= 2
+    beats, t = [], phase
+    while t < env.size:
+        lo_i, hi_i = max(0, int(t) - 2), min(env.size, int(t) + 3)
+        peak = lo_i + int(np.argmax(env[lo_i:hi_i])) if hi_i > lo_i else int(t)
+        if env[peak] > 0.25 and abs(peak - t) <= 2:
+            t = 0.7 * t + 0.3 * peak       # follow small tempo drift
+        if t > 0.1 * FPS:
+            beats.append(t / FPS)
+        t += period
+    return beats
+
+
+def simulate(feat, rd, rng, rings, quiet_until=2.5, beats=None, total=None):
+    """Plan the ball so it hits the wall exactly on the beats. On many beats it lands in the
+    opening and smashes through a burst of rings (more on stronger beats); otherwise it bounces.
+    Returns per-frame ball positions (SUBSTEPS per frame), rings broken by each frame, the
+    openings' spin per frame, and the hits [(frame, position, strength)]."""
     n = feat["frames"]
-    pos = np.array([0.0, rd * 0.3])
-    ang = rng.uniform(0, 2 * math.pi)
-    vel = np.array([math.cos(ang), math.sin(ang)])
+    energy = feat["energy"]
+    onset = feat.get("onset", energy)
+    spins = np.cumsum((0.35 + 0.9 * np.asarray(energy, np.float64)) / FPS)
+    end_t = n / FPS
+    if beats is None:
+        beats = [k * 0.5 for k in range(1, int(end_t / 0.5) + 1)]
+    beats = [b for b in beats if 0.15 < b <= end_t - 1 / FPS]
+    if not beats:
+        beats = [end_t - 1 / FPS]
     wall = rd - 13
-    spin, broken = 0.0, 0
-    path = np.zeros((n, SUBSTEPS, 2))
+    strength = [min(1.0, 0.5 * float(onset[min(n - 1, int(round(b * FPS)))])
+                    + 0.6 * float(energy[min(n - 1, int(round(b * FPS)))])) for b in beats]
+    # which beats break rings: none in the opening seconds, the last one always (it finishes the count)
+    smash = [b >= quiet_until and rng.random() < 0.35 + 0.6 * s for b, s in zip(beats, strength)]
+    smash[-1] = True
+    total = total or rng.randint(1800, 3200)
+    weights = [(0.3 + s ** 1.5) if m else 0 for s, m in zip(strength, smash)]
+    wsum = sum(weights) or 1.0
+    counts = [int(total * w / wsum) for w in weights]
+    counts[-1] += total - sum(counts)
+    # waypoints: where the ball is at each beat
+    a = rng.uniform(0, 2 * math.pi)
+    points = [(0.0, np.array([0.0, rd * 0.3]))]
+    hits, broken = [], 0
+    for i, (b, m) in enumerate(zip(beats, smash)):
+        f = min(n - 1, int(round(b * FPS)))
+        center = float(rings.center(broken, spins[f]))
+        half = float(rings.half_width(broken, opening(float(energy[f]))))
+        if m:
+            a = center + rng.uniform(-0.5, 0.5) * half
+        else:
+            a = a + math.pi + rng.uniform(-1.1, 1.1)
+            diff = (a - center + math.pi) % (2 * math.pi) - math.pi
+            if abs(diff) < half + 0.15:             # keep plain bounces off the opening
+                a = center + math.copysign(half + 0.3 + rng.uniform(0, 0.8), diff or 1)
+        p = np.array([math.cos(a), math.sin(a)]) * wall
+        points.append((b, p))
+        hits.append((f, p, strength[i]))
+        broken += counts[i]
+    # ball path: straight lines between the beat points
+    times = np.array([t for t, _ in points])
+    xs = np.array([p[0] for _, p in points])
+    ys = np.array([p[1] for _, p in points])
+    sub_t = (np.arange(n * SUBSTEPS) + 1) / (FPS * SUBSTEPS)
+    path = np.stack([np.interp(sub_t, times, xs), np.interp(sub_t, times, ys)], axis=1).reshape(n, SUBSTEPS, 2)
+    # rings break in a quick burst right after each smash beat
     broken_at = np.zeros(n, np.int64)
-    spins = np.zeros(n)
-    bounces = []
-    for f in range(n):
-        e = float(feat["energy"][f])
-        spin += (0.35 + 0.9 * e) / FPS
-        spins[f] = spin
-        speed = 700 + 1500 * e
-        open_amt = opening(e)
-        for s in range(SUBSTEPS):
-            pos = pos + vel * speed / (FPS * SUBSTEPS)
-            d = math.hypot(*pos)
-            if d > wall:
-                a = math.atan2(pos[1], pos[0])
-                c = float(rings.center(broken, spin))
-                half = float(rings.half_width(broken, open_amt))
-                diff = (a - c + math.pi) % (2 * math.pi) - math.pi
-                # now and then a ring's edge catches the ball and it bounces back in (more often in quiet parts)
-                caught = f / FPS < quiet_until or rng.random() < 0.003 + 0.03 * (1 - e) ** 2
-                if abs(diff) < half and not caught:
-                    broken += 1          # through the opening: this ring breaks, the next one is the wall
-                    a -= 0.2 * diff             # drawn toward the middle of the opening
-                    normal = np.array([math.cos(a), math.sin(a)])
-                    vel = vel + 0.25 * normal   # it keeps flying outward, so lined-up openings make a rush
-                    vel /= np.linalg.norm(vel)
-                    pos = normal * (wall - 1)
-                else:
-                    normal = pos / d
-                    vel = vel - 2 * np.dot(vel, normal) * normal
-                    t = rng.uniform(-0.3, 0.3)
-                    vel = np.array([vel[0] * math.cos(t) - vel[1] * math.sin(t),
-                                    vel[0] * math.sin(t) + vel[1] * math.cos(t)])
-                    if np.dot(vel, normal) > -0.25:
-                        vel = -normal * 0.8 + vel * 0.2
-                    vel /= np.linalg.norm(vel)
-                    pos = normal * wall
-                    bounces.append((f, pos.copy(), e))
-            path[f, s] = pos
-        broken_at[f] = broken
-    return path, broken_at, spins, bounces
+    done = 0
+    for i, (b, c) in enumerate(zip(beats, counts)):
+        if not c:
+            continue
+        f0 = int(round(b * FPS))
+        nxt = beats[i + 1] if i + 1 < len(beats) else end_t
+        span = max(1, min(int(0.6 * (nxt - b) * FPS), 12))
+        for k in range(span):
+            if f0 + k < n:
+                broken_at[f0 + k] += int(round(c * (1 - (1 - (k + 1) / span) ** 2))) - int(round(c * (1 - (1 - k / span) ** 2)))
+        done += c
+    broken_at = np.cumsum(broken_at)
+    broken_at = np.minimum(broken_at, total)
+    if broken_at[-1] < total:
+        broken_at[-1] = total
+    return path, broken_at, spins, hits
 
 
 # --------------------------------------------------------------------------- sound
@@ -415,12 +480,13 @@ def caption_for(title, hook):
 
 
 def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hook="auto", title=None,
-           start_value=None, progress=None, size=(WIDTH, HEIGHT), bpm=None):
+           start_value=None, progress=None, size=(WIDTH, HEIGHT), bpm=None, sounds=False):
     """Make the video. Returns (video path, caption text).
 
-    Give a song file to time it to that song and mix it in under the bounce sounds, or just a bpm
-    (no song) to time it to that tempo with the bounce sounds only: then add the song in TikTok's
-    sound picker when you post. start_value is ignored (the count is however many rings break)."""
+    The ball hits the wall on every beat. Give a song file to find its beats and put the song in the
+    video, or just a bpm (no song) to time it to that tempo with no sound: then add the song in
+    TikTok's sound picker when you post. sounds=True adds the bounce/break sound effects.
+    start_value is ignored."""
     progress = progress or (lambda pct, msg: None)
     has_song = song is not None
     os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -442,38 +508,40 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
     progress(5, "Bouncing the ball...")
     rings = Rings(rng)
     rd = size[0] * 0.215
-    # the last second and a half is the finish: the openings swing wide and the ball clears the rest
-    n_full = feat["frames"]
-    play = max(1, n_full - int(1.0 * FPS))
-    sim_feat = {k: (v[:play] if isinstance(v, np.ndarray) else v) for k, v in feat.items()}
-    sim_feat["frames"] = play
-    sim_feat["energy"] = sim_feat["energy"].copy()
-    ramp = min(play, int(1.2 * FPS))
-    sim_feat["energy"][-ramp:] = np.maximum(sim_feat["energy"][-ramp:], np.linspace(0.6, 1.0, ramp))
-    path, broken_at, spins, bounces = simulate(sim_feat, rd, rng, rings, quiet_until=2.5)
+    n = feat["frames"]
+    beats = detect_beats(feat["onset"], seconds, bpm if not has_song else None)
+    beats = [b for b in beats if b <= seconds - 0.9]   # the count hits 0 about a second before the end
+    path, broken_at, spins, bounces = simulate(feat, rd, rng, rings, quiet_until=2.5, beats=beats)
     total = int(broken_at[-1]) or 1
     zero_at = int(np.argmax(broken_at >= total))
-    n = n_full
+    play = n
 
     if not out_path:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         out_path = os.path.join(OUTPUT_DIR, f"{stamp}-visualizer-{slug(title)}.mp4")
-    # sound: bounce/break effects, plus the song when you gave one
-    fx, fx_sr = sound_effects(n, np.concatenate([broken_at, np.full(n - play, total)]), bounces, zero_at)
+    # sound: the song when you gave one, plus the bounce/break effects only if you switched them on
     fx_path = os.path.splitext(out_path)[0] + "-fx.wav"
-    subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "f32le", "-ar", str(fx_sr), "-ac", "1", "-i", "-", fx_path],
-                   input=fx.tobytes(), check=True)
+    if sounds:
+        fx, fx_sr = sound_effects(n, broken_at, bounces, zero_at)
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "f32le", "-ar", str(fx_sr), "-ac", "1", "-i", "-", fx_path],
+                       input=fx.tobytes(), check=True)
     fade_out = 0.8
-    if has_song:
+    song_chain = f"afade=t=in:d=0.25,afade=t=out:st={seconds - fade_out:.3f}:d={fade_out:.3f}"
+    if has_song and sounds:
         audio_in = ["-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", song, "-i", fx_path]
-        mix = (f"[1:a]afade=t=in:d=0.25,afade=t=out:st={seconds - fade_out:.3f}:d={fade_out:.3f},volume=0.85[s];"
-               f"[2:a]volume=0.8[f];[s][f]amix=inputs=2:duration=first:normalize=0[a]")
-    else:
+        audio_map = ["-filter_complex", f"[1:a]{song_chain},volume=0.9[s];[2:a]volume=0.6[f];"
+                     "[s][f]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
+    elif has_song:
+        audio_in = ["-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", song]
+        audio_map = ["-map", "0:v", "-map", "1:a", "-af", song_chain]
+    elif sounds:
         audio_in = ["-i", fx_path]
-        mix = f"[1:a]atrim=0:{seconds:.3f}[a]"
+        audio_map = ["-map", "0:v", "-map", "1:a", "-af", f"atrim=0:{seconds:.3f}"]
+    else:
+        audio_in, audio_map = [], ["-map", "0:v", "-an"]
+    audio_codec = ["-c:a", "aac", "-b:a", "192k"] if audio_in else []
     cmd = [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
-           "-r", str(FPS), "-i", "-", *audio_in, "-filter_complex", mix, "-map", "0:v", "-map", "[a]",
-           "-c:a", "aac", "-b:a", "192k", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+           "-r", str(FPS), "-i", "-", *audio_in, *audio_map, *audio_codec, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
            "-pix_fmt", "yuv420p", "-shortest", "-movflags", "+faststart", out_path]
     scene = Scene(palette, rng, rings, total, *size)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -492,7 +560,7 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
             bass = float(feat["bass"][f])
             done = f >= zero_at and broken >= total
             fade = 1.0 if not done else max(0.0, 1 - (f - zero_at) / (0.8 * FPS))
-            open_amt = opening(float(sim_feat["energy"][fi]))
+            open_amt = opening(float(feat["energy"][fi]))
             frame, gap_c, gap_h = scene.background(broken, float(spins[fi]), open_amt, bass, e, 1.0)
             if broken > prev:
                 scene.shatter(broken - prev, float(gap_c), float(gap_h))
@@ -510,6 +578,7 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
                 progress(6 + int(90 * f / n), f"Drawing frame {f + 1} of {n}...")
         proc.stdin.close()
         err = proc.stderr.read().decode("utf-8", "replace")
+        proc.stderr.close()
         if proc.wait() != 0:
             raise VisualizerError("FFmpeg couldn't save the video:\n" + err[-600:])
     except BrokenPipeError:
@@ -521,10 +590,12 @@ def render(song=None, out_path=None, seconds=30, start=None, palette="auto", hoo
             pass
     caption = caption_for(title, hook)
     with open(os.path.splitext(out_path)[0] + ".txt", "w", encoding="utf-8") as fh:
-        fh.write(f"{title} (wait for 0)\n\n{caption}\n\n--- song visualizer ---\n"
-                 + (f"Timed to {bpm:g} BPM, with bounce sounds only. When you post, tap Add sound, pick the song, "
-                    "start it on a strong beat (the chorus is a good bet), and set Original sound to about 30%.\n"
-                    if not has_song else "Uses the song you picked, with the bounce sounds mixed in.\n"))
+        if has_song:
+            note = "Uses the song you picked; the ball hits the wall on its beats.\n"
+        else:
+            note = (f"No song in the video: the ball hits on the beat at {bpm:g} BPM. When you post, tap Add sound, "
+                    "pick the song, and drag its start so a strong beat lands as the ball first hits the wall.\n")
+        fh.write(f"{title} (wait for 0)\n\n{caption}\n\n--- song visualizer ---\n" + note)
     progress(100, "Done")
     return out_path, caption
 
@@ -538,9 +609,10 @@ def main():
     ap.add_argument("--palette", default="auto", choices=["auto", *PALETTES])
     ap.add_argument("--hook", default="auto", help='text at the top for the first 3 seconds, "" for none')
     ap.add_argument("--title", default=None)
+    ap.add_argument("--sounds", action="store_true", help="add bounce and break sound effects")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    out, caption = render(a.song, a.out, a.seconds, a.start, a.palette, a.hook, a.title, bpm=a.bpm,
+    out, caption = render(a.song, a.out, a.seconds, a.start, a.palette, a.hook, a.title, bpm=a.bpm, sounds=a.sounds,
                           progress=lambda p, m: print(f"{p:3d}% {m}", end="\r"))
     print(f"\nSaved {out}\n\n{caption}")
 

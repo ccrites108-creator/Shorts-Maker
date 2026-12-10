@@ -476,18 +476,33 @@ class IntroBadgeTests(unittest.TestCase):
         self.assertEqual(sm.DEFAULT_SETTINGS["intro_badge"], "none")
 
 class VisualizerTests(unittest.TestCase):
-    def test_ball_breaks_rings_to_zero(self):
+    def test_ball_hits_on_the_beat(self):
         import random
         import visualizer as vis
         import numpy as np
-        n = 200
-        feat = {"frames": n, "energy": np.full(n, 0.8, np.float32)}
+        n = 300
+        feat = {"frames": n, "energy": np.full(n, 0.8, np.float32), "onset": np.full(n, 0.5, np.float32)}
         rng = random.Random(1)
-        path, broken, spins, bounces = vis.simulate(feat, 230, rng, vis.Rings(rng), quiet_until=1.0)
-        self.assertEqual(broken[int(0.9 * vis.FPS)], 0)          # nothing breaks before the start
-        self.assertGreater(broken[-1], 100)                       # then it tears through rings
+        beats = vis.detect_beats(None, n / vis.FPS - 1, bpm=120)
+        self.assertAlmostEqual(beats[1] - beats[0], 0.5)
+        path, broken, spins, hits = vis.simulate(feat, 230, rng, vis.Rings(rng), quiet_until=2.5, beats=beats)
+        self.assertEqual(len(hits), len(beats))
+        for (f, p, s), b in zip(hits, beats):                   # every hit is on a beat, at the wall
+            self.assertEqual(f, round(b * vis.FPS))
+            self.assertAlmostEqual(float(np.hypot(*p)), 230 - 13, places=3)
+        self.assertEqual(broken[int(2.4 * vis.FPS)], 0)          # nothing breaks in the opening seconds
+        self.assertGreaterEqual(broken[-1], 1800)                 # then it counts all the way down
         self.assertTrue(all(a <= b for a, b in zip(broken, broken[1:])))
-        self.assertTrue((np.hypot(path[..., 0], path[..., 1]) < 230).all())  # the ball stays inside the wall
+        self.assertTrue((np.hypot(path[..., 0], path[..., 1]) < 230).all())
+
+    def test_beats_found_in_a_song(self):
+        import visualizer as vis
+        import numpy as np
+        onset = np.zeros(300)
+        onset[::15] = 1.0                                        # a hit every 0.5 s = 120 BPM
+        beats = vis.detect_beats(onset, 10)
+        gaps = np.diff(beats)
+        self.assertTrue(np.allclose(gaps, 0.5, atol=0.04))
 
     def test_render_from_bpm(self):
         import visualizer as vis
@@ -502,7 +517,7 @@ class VisualizerTests(unittest.TestCase):
         self.assertTrue(os.path.getsize(path) > 0)
         self.assertIn("#", caption)
         r = vis.subprocess.run([vis.FFMPEG, "-i", path], capture_output=True, text=True)
-        self.assertIn("Audio:", r.stderr)   # the bounce and break sounds
+        self.assertNotIn("Audio:", r.stderr)   # no song file and no effects: the song is added in TikTok
 
 
 if __name__ == "__main__":

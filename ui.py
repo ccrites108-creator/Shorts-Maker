@@ -503,20 +503,26 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
 <!-- ======================= SONG VISUALIZER ======================= -->
 <section class="panel" id="tab-visualizer" hidden>
   <h1>Song Visualizer</h1>
-  <p class="sub">A daily "wait for 0" video: a glowing ball is trapped inside thousands of neon rings. Every ring has an opening; when the ball slips through one, that ring shatters and the number (rings left) drops. Louder parts of the song make it tear through faster. Pick a song, get a video. No AI or internet needed.</p>
+  <p class="sub">A daily "wait for 0" video: a glowing ball is trapped inside thousands of neon rings, each with an opening. The ball hits the wall on every beat of the song; when it lands in the opening it smashes through a burst of rings and the number (rings left) drops. No AI or internet needed.</p>
   <div class="card">
     <div class="field"><label for="vtitle">Song name</label>
       <input id="vtitle" maxlength="80" placeholder="e.g. Payphone"></div>
     <div class="field"><span class="lab">Sound</span>
       <div class="seg" data-for="vsource">
-        <button type="button" data-v="bpm">Add the song in TikTok<small>Bounce sounds only, timed to the song's BPM</small></button>
-        <button type="button" data-v="file">Use my song file<small>The song plus bounce sounds, in the video</small></button>
+        <button type="button" data-v="bpm">Add the song in TikTok<small>Video has no sound; timed to the song's BPM</small></button>
+        <button type="button" data-v="file">Use my song file<small>The song plays in the video</small></button>
       </div>
       <select id="vsource" hidden><option value="bpm" selected>bpm</option><option value="file">file</option></select>
-      <div class="hint">For famous songs, pick <b>Add the song in TikTok</b>: TikTok's sound library is licensed, and using its sound also gets your video shown to people browsing that sound. Search "song name BPM" to find the tempo.</div></div>
+      <div class="hint">The app can't download songs. The song is only <b>in</b> the video if you upload a song file. With <b>Add the song in TikTok</b> the video is silent: when you post, tap Add sound and pick the song. That's best for famous songs, because TikTok's library is licensed and your video also shows up for people browsing that sound. Search "song name BPM" to find the tempo.</div></div>
     <div class="field" id="vbpmField"><label for="vbpm">Song BPM</label><input id="vbpm" type="number" min="40" max="220" placeholder="e.g. 110"></div>
     <div class="field" id="vfileField" hidden><label for="vfile">Song file</label><input id="vfile" type="file" accept="audio/*,video/mp4">
       <div class="hint">The video uses the loudest part of the song (usually the chorus or the drop).</div></div>
+    <div class="field"><span class="lab">Bounce sounds</span>
+      <div class="seg" data-for="vsounds">
+        <button type="button" data-v="off">Off<small>Just the song</small></button>
+        <button type="button" data-v="on">On<small>Bloops and tinks on each hit</small></button>
+      </div>
+      <select id="vsounds" hidden><option value="off" selected>off</option><option value="on">on</option></select></div>
     <div class="field"><label for="vpalette">Color</label>
       <select id="vpalette"><option value="auto">Surprise me (changes each day)</option><option>teal</option><option>magenta</option><option>amber</option><option>violet</option><option>ice</option><option>lime</option><option>crimson</option></select></div>
     <div class="field"><label for="vhook">Text at the top (first 3 seconds)</label>
@@ -981,8 +987,8 @@ async function poll(id) {
     if (s.kind === 'visualizer') {
       $('visDone').hidden = false;
       $('visDone').textContent = r.silent
-        ? 'Ready! It has the bounce and break sounds only. In TikTok: upload it, tap Add sound, search the song, drag the start to a strong beat, then in Volume set Original sound to about 30% so the bounces play under the song. Paste the caption from the description.'
-        : 'Ready! It has your song with the bounce and break sounds on top. Paste the caption from the description when you post.';
+        ? 'Ready! There is no song in this video yet. In TikTok: upload it, tap Add sound, search the song, and drag its start so a strong beat lands when the ball first hits the wall. Paste the caption from the description.'
+        : 'Ready! Your song plays in it, and the ball hits on its beats. Paste the caption from the description when you post.';
     }
     if (s.kind === 'shop') {
       const n = (r.videos || []).length;
@@ -1369,7 +1375,8 @@ function readFile(file) {
 }
 $('visGo').onclick = async () => {
   setError(''); $('visDone').hidden = true;
-  const body = {title: $('vtitle').value.trim(), seconds: +$('vlength').value, palette: $('vpalette').value, hook: $('vhook').value.trim()};
+  const body = {title: $('vtitle').value.trim(), seconds: +$('vlength').value, palette: $('vpalette').value, hook: $('vhook').value.trim(),
+                sounds: $('vsounds').value === 'on'};
   if ($('vsource').value === 'file') {
     const f = $('vfile').files[0];
     if (!f) { setError('Pick a song file first.'); return; }
