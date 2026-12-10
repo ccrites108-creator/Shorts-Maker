@@ -475,5 +475,32 @@ class IntroBadgeTests(unittest.TestCase):
     def test_no_button_by_default(self):
         self.assertEqual(sm.DEFAULT_SETTINGS["intro_badge"], "none")
 
+class VisualizerTests(unittest.TestCase):
+    def test_countdown_lands_on_zero(self):
+        import visualizer as vis
+        import numpy as np
+        bounces = [(f, np.zeros(2), 0.5) for f in range(5, 80, 7)]
+        values, zero_at = vis.countdown(100, bounces, 2000, 90)
+        self.assertEqual(values[0], 2000)
+        self.assertEqual(values[-1], 0)
+        self.assertTrue(all(a >= b for a, b in zip(values, values[1:])))
+        self.assertTrue(all(v > 0 for v in values[:zero_at]))
+
+    def test_silent_render_from_bpm(self):
+        import visualizer as vis
+        out = os.path.join(tempfile.mkdtemp(), "v.mp4")
+        old = vis.OUTPUT_DIR
+        vis.OUTPUT_DIR = os.path.dirname(out)
+        try:
+            path, caption = vis.render(None, out, seconds=2, palette="teal", hook="", title="Test", bpm=120,
+                                       size=(180, 320))
+        finally:
+            vis.OUTPUT_DIR = old
+        self.assertTrue(os.path.getsize(path) > 0)
+        self.assertIn("#", caption)
+        r = vis.subprocess.run([vis.FFMPEG, "-i", path], capture_output=True, text=True)
+        self.assertNotIn("Audio:", r.stderr)   # silent: the song is added in TikTok
+
+
 if __name__ == "__main__":
     unittest.main()
