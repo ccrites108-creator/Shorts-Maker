@@ -328,6 +328,11 @@ class Town:
     def find_made(self, name):
         return next((m for m in self.data["made"] if m["name"] == name), None)
 
+    def set_account_stats(self, district, followers):
+        with self.lock:
+            self.data.setdefault("tiktok_stats", {})[district] = {"followers": int(followers), "t": time.time()}
+            self.save()
+
     def remove_made(self, name):
         """Take a finished video off the posting plan. True if it was there."""
         with self.lock:
@@ -431,6 +436,7 @@ class Town:
                     "made": [m for m in self.data["made"] if m["district"] == key][-8:][::-1],
                     "followers": sum(int(m["stats"].get("followers") or 0) for m in self.data["made"] if m["district"] == key),
                     "views": sum(int(m["stats"].get("views") or 0) for m in self.data["made"] if m["district"] == key),
+                    "tiktok_followers": (self.data.get("tiktok_stats") or {}).get(key, {}).get("followers"),
                 })
             return {"districts": districts, "log": self.data["log"][-25:][::-1],
                     "live": dict(self.live), "roles": [{"key": r, "name": n, "does": w} for r, n, w in ROLES]}

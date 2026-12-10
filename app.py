@@ -26,6 +26,7 @@ import base64
 import io
 
 import ai_images as ai
+import windsor as windsorlib
 import shop as shoplib
 import shorts_maker as sm
 import story as storylib
@@ -478,6 +479,38 @@ def growth_comment(district, title):
     return townlib.PINNED_FALLBACK[district]
 
 
+WINDSOR = {"last": 0.0, "message": ""}
+WINDSOR_EVERY = 3 * 3600
+
+
+def windsor_sync():
+    """Read real TikTok numbers from Windsor.ai: views and new followers for each posted video, and each
+    account's follower count. Returns a short summary."""
+    key = sm.load_settings().get("windsor_api_key")
+    data = windsorlib.fetch(key)
+    WINDSOR["last"] = time.time()
+    updated = 0
+    for district in townlib.DISTRICTS:
+        account = TOWN.data["settings"][district].get("account") or ""
+        acct = windsorlib.handle(account)
+        if acct and acct in data["accounts"]:
+            TOWN.set_account_stats(district, data["accounts"][acct])
+        elif not acct and len(data["accounts"]) == 1:   # no account typed and only one in Windsor: use it
+            TOWN.set_account_stats(district, next(iter(data["accounts"].values())))
+        found = 0
+        made = [m for m in TOWN.data["made"] if m["district"] == district and m.get("status") in ("sent", "posted")]
+        for m, v in windsorlib.match_videos(made, data["videos"], account):
+            TOWN.set_stats(m["name"], v["views"], v["followers"], True)
+            updated += 1
+            found += 1
+        if found:
+            TOWN.log(district, "grower", f"Read the latest TikTok numbers from Windsor.ai for {found} video(s).")
+        growth_follow_ups(district)
+    WINDSOR["message"] = (f"Synced {len(data['videos'])} TikTok videos from Windsor.ai; matched {updated} "
+                          "of your videos.")
+    return WINDSOR["message"]
+
+
 def growth_follow_ups(district):
     """When a video does far better than usual, the growth agent orders a Part 2 while the topic is hot."""
     for m in TOWN.winners(district):
@@ -555,6 +588,12 @@ def town_send_due():
 
 def town_tick():
     """One step of the town: run the next order, or let a scout on autopilot find more work."""
+    if (not jobs_running() and time.time() - WINDSOR["last"] > WINDSOR_EVERY
+            and sm.load_settings().get("windsor_api_key")):
+        try:
+            windsor_sync()
+        except Exception as err:
+            WINDSOR.update(last=time.time(), message=str(err))
     if not jobs_running():
         try:
             town_send_due()
@@ -783,6 +822,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"has_key": bool(s["pexels_key"]), "has_pixabay_key": bool(s["pixabay_key"]),
                             "has_hf_key": bool(s.get("higgsfield_key_id") and s.get("higgsfield_key_secret")),
                             "has_tiktok_app": bool(s.get("tiktok_client_key") and s.get("tiktok_client_secret")),
+                            "has_windsor_key": bool(s.get("windsor_api_key")), "windsor_message": WINDSOR["message"],
                             "tiktok_redirect": tiktoklib.redirect_uri(PORT),
                             "creators": {k: ugclib.has_creator(sm.SETTINGS_DIR, k) for k in ("shop", "whatif")},
                             "ollama_model": s["ollama_model"], "version": sm.__version__,
@@ -961,6 +1001,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": str(err)}, 404)
             growth_follow_ups(entry["district"])
             return self.send_json({"ok": True})
+        if route == "/api/windsor/sync":
+            try:
+                return self.send_json({"ok": True, "message": windsor_sync()})
+            except windsorlib.WindsorError as err:
+                WINDSOR["message"] = str(err)
+                return self.send_json({"error": str(err)}, 400)
         if route == "/api/town/delete_video":
             name = os.path.basename(str(body.get("name", "")))
             if not TOWN.remove_made(name):
@@ -1233,7 +1279,7 @@ class Handler(BaseHTTPRequestHandler):
     def post_settings(self, body):
         updates = {}
         for k in ("pexels_key", "pixabay_key", "higgsfield_key_id", "higgsfield_key_secret",
-                  "tiktok_client_key", "tiktok_client_secret"):
+                  "tiktok_client_key", "tiktok_client_secret", "windsor_api_key"):
             if str(body.get(k, "")).strip():
                 updates[k] = body[k]
         for k in ("ollama_model", "voice", "ai_image_quality", "visual_mode", "image_style"):
