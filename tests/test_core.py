@@ -1,5 +1,5 @@
 """Offline tests: no network, no Ollama. Run with:  python -m unittest discover tests"""
-import json, os, sys, tempfile, time, unittest
+import json, os, re, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SHORTS_SETTINGS_DIR", tempfile.mkdtemp())
@@ -10,6 +10,7 @@ import town  # noqa: E402
 import ugc  # noqa: E402
 import tiktok  # noqa: E402
 import shorts_maker as sm  # noqa: E402
+import clipper  # noqa: E402
 
 
 class StoryTests(unittest.TestCase):
@@ -474,6 +475,88 @@ class SmoothVideoTests(unittest.TestCase):
 class IntroBadgeTests(unittest.TestCase):
     def test_no_button_by_default(self):
         self.assertEqual(sm.DEFAULT_SETTINGS["intro_badge"], "none")
+
+class ClipStudioTests(unittest.TestCase):
+    @staticmethod
+    def words(n=120, gap=0.1):
+        out, t = [], 0.5
+        for i in range(n):
+            w = f"word{i}" + ("." if i % 8 == 7 else "")
+            out.append({"w": w, "s": round(t, 2), "e": round(t + 0.3, 2)})
+            t += 0.3 + gap
+        return out
+
+    def test_sentences_split_on_punctuation_and_pauses(self):
+        sents = clipper.sentences(self.words(40))
+        self.assertEqual(len(sents), 5)
+        self.assertTrue(sents[0]["text"].endswith("word7."))
+        ws = self.words(4)
+        ws[2]["s"] += 3
+        self.assertEqual(len(clipper.sentences(ws)), 2)
+
+    def test_clean_moments_fits_length_and_skips_junk(self):
+        sents = clipper.sentences(self.words(200))   # sentences of about 3.2 seconds
+        data = {"moments": [{"start": 2, "end": 2, "title": "Big claim", "score": "88"}, {"start": 999, "end": 3},
+                            "junk", {"start": 0, "end": 60, "title": ""}]}
+        ms = clipper.clean_moments(data, sents, 15, 30)
+        self.assertEqual(len(ms), 2)
+        for m in ms:
+            length = sents[m["b"]]["e"] - sents[m["a"]]["s"]
+            self.assertTrue(15 <= length <= 30, length)
+        self.assertEqual((ms[0]["title"], ms[0]["score"]), ("Big claim", 88))
+        self.assertTrue(ms[1]["title"])
+
+    def test_find_moments_falls_back_without_ollama(self):
+        meta = {"id": "abcdef0123", "duration": 90, "name": "x.mp4"}
+        os.makedirs(clipper.SOURCE_DIR, exist_ok=True)
+        with open(os.path.join(clipper.SOURCE_DIR, "abcdef0123.words-base.json"), "w") as f:
+            json.dump({"words": self.words(200)}, f)
+
+        def down(prompt, settings):
+            raise clipper.ClipError("Couldn't reach Ollama.")
+        ms, warn = clipper.find_moments(meta, sm.load_settings(), 3, "short", ask=down)
+        self.assertTrue(ms and warn)
+        spans = sorted((m["start"], m["end"]) for m in ms)
+        for (a1, b1), (a2, b2) in zip(spans, spans[1:]):
+            self.assertLess(min(b1, b2) - max(a1, a2), 0.3 * (b1 - a1))
+
+        def good(prompt, settings):
+            self.assertIn("[0]", prompt)
+            return 'ok ```json {"moments": [{"start": 3, "end": 7, "title": "Hook", "caption": "c #a", "score": 90}]}```'
+        ms, warn = clipper.find_moments(meta, sm.load_settings(), 1, "short", ask=good)
+        self.assertEqual((len(ms), ms[0]["title"], warn), (1, "Hook", []))
+
+    def test_camera_stays_calm_then_follows(self):
+        keys = clipper.plan_camera([0.3] * 6 + [None, 0.35, 0.8, 0.8, 0.8])
+        self.assertEqual(keys[0], (0.0, 0.3))
+        self.assertEqual(len(keys), 2)
+        self.assertAlmostEqual(keys[1][1], 0.8)
+        self.assertEqual(clipper.plan_camera([None, None]), [(0.0, 0.5)])
+        expr = clipper.crop_x_expr(keys, 1920, 606)
+        self.assertTrue(expr.startswith("273+("))
+        self.assertIn("clip((t-", expr)
+        self.assertEqual(clipper.crop_x_expr([(0.0, 0.0)], 1920, 606), "0")
+
+    def test_choose_layout(self):
+        self.assertEqual(clipper.choose_layout("auto", None), "fit")
+        self.assertEqual(clipper.choose_layout("auto", [0.5, 0.5, None]), "face")
+        self.assertEqual(clipper.choose_layout("auto", [None] * 9 + [0.5]), "fit")
+        self.assertEqual(clipper.choose_layout("face", [None]), "center")
+        self.assertEqual(clipper.choose_layout("center", None), "center")
+
+    def test_source_ids_are_checked(self):
+        self.assertFalse(clipper.id_ok("../../etc"))
+        self.assertIsNone(clipper.load_source("../x"))
+        self.assertTrue(clipper.id_ok("abcdef0123"))
+
+    def test_caption_track_covers_the_clip(self):
+        d = tempfile.mkdtemp()
+        listfile = clipper.caption_track(self.words(30), 2.0, 9.0, d)
+        with open(listfile) as f:
+            text = f.read()
+        total = sum(float(x) for x in re.findall(r"duration ([0-9.]+)", text))
+        self.assertAlmostEqual(total, 7.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

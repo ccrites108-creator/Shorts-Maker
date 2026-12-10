@@ -26,6 +26,7 @@ import base64
 import io
 
 import ai_images as ai
+import clipper as cliplib
 import windsor as windsorlib
 import shop as shoplib
 import shorts_maker as sm
@@ -160,7 +161,7 @@ def guarded(job, work):
     """Run work(); turn problems into a message the page can show."""
     try:
         work()
-    except (sm.PipelineError, ai.AIError) as err:
+    except (sm.PipelineError, ai.AIError, cliplib.ClipError) as err:
         job.update(state="error", message=str(err) + (saved_note() if job.get("kind") == "video" else ""))
     except Exception as err:  # something unexpected: show it, and print details in the console
         traceback.print_exc()
@@ -303,6 +304,75 @@ def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style, ug
         job.update(state="done", pct=100, message=f"Done! Made {len(made)} video(s).", result={
             "name": last["name"], "title": last["title"], "description": last["description"],
             "videos": made, "warnings": problems})
+    guarded(job, work)
+
+
+# --------------------------------------------------------------------------- Clip Studio
+
+def run_clip_setup(job_id):
+    job = JOBS[job_id]
+
+    def work():
+        cliplib.install_addons(lambda pct, msg: job.update(pct=pct, message=msg))
+        job.update(state="done", pct=100, message="Clip Studio is ready.", result={})
+    guarded(job, work)
+
+
+def run_clip_find(job_id, source_id, count, length, quality):
+    """Transcribe a long video and pick its best moments."""
+    job = JOBS[job_id]
+
+    def work():
+        meta = cliplib.load_source(source_id)
+        if not meta:
+            raise cliplib.ClipError("That video is gone. Add it again.")
+        moments, warnings = cliplib.find_moments(meta, sm.load_settings(), count, length, quality,
+                                                 progress=lambda pct, msg: job.update(pct=pct, message=msg))
+        meta.update(moments=moments, quality=quality, length=length)
+        cliplib.save_source(meta)
+        job.update(state="done", pct=100, message=f"Found {len(moments)} moments.",
+                   result={"id": source_id, "moments": moments, "warnings": warnings})
+    guarded(job, work)
+
+
+def run_clip_make(job_id, source_id, picks, layout, captions, title, district, titles):
+    """Cut the chosen moments into vertical clips; optionally hand each to a district's Publisher."""
+    job = JOBS[job_id]
+
+    def work():
+        meta = cliplib.load_source(source_id)
+        if not meta:
+            raise cliplib.ClipError("That video is gone. Add it again.")
+        words = cliplib.words_for(meta, meta.get("quality", "fast"))
+        made, problems = [], []
+        for n, i in enumerate(picks):
+            moment = dict(meta["moments"][i])
+            if titles.get(str(i)):
+                moment["title"] = titles[str(i)]
+            prefix = f"Clip {n + 1} of {len(picks)}: "
+
+            def progress(pct, msg, n=n, prefix=prefix):
+                job.update(pct=int(5 + 90 * n / len(picks)), message=prefix + msg)
+            try:
+                result = cliplib.make_clip(meta, moment, words, layout, captions, title, progress)
+            except cliplib.ClipError as err:
+                problems.append(f"\"{moment['title']}\": {err}")
+                continue
+            if district in townlib.DISTRICTS:
+                post_at = TOWN.next_post_slot(district)
+                TOWN.record_video(district, result, "Clip: " + result["title"],
+                                  pinned=growth_comment(district, result["title"]), post_at=post_at)
+                when = time.strftime("%a %I:%M %p", time.localtime(post_at)).replace(" 0", " ")
+                TOWN.log(district, "publisher", f"Got a clip from Clip Studio: \"{result['title']}\". Posting it {when}.",
+                         video=result["name"])
+                result["post_at"] = post_at
+            made.append(result)
+        if not made:
+            raise cliplib.ClipError("None of the clips could be made.\n\n" + "\n".join(problems))
+        last = made[-1]
+        job.update(state="done", pct=100, message=f"Made {len(made)} clip(s).", result={
+            "name": last["name"], "title": last["title"], "description": last["description"], "videos": made,
+            "warnings": problems, "district": district})
     guarded(job, work)
 
 
@@ -631,7 +701,7 @@ def town_loop():
 # --------------------------------------------------------------------------- helpers
 
 SOURCES = {"whatif": "What If agents", "shop": "Shop agents", "series": "Series", "shop_tab": "TikTok Shop tab",
-           "create": "Create tab"}
+           "create": "Create tab", "clips": "Clip Studio"}
 
 
 def list_videos():
@@ -661,7 +731,9 @@ def list_videos():
                 except ValueError:
                     pass
                 made = town_made.get(f)
-                if made:
+                if "--- clip ---" in notes:
+                    source = "clips"
+                elif made:
                     source = made.get("district") if made.get("district") in ("whatif", "shop") else "whatif"
                 elif f in series_parts:
                     source = "series"
@@ -841,6 +913,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(path, "image/jpeg")
             else:
                 self.send_error(404)
+        elif url.path == "/api/clips":
+            self.send_json({"sources": cliplib.list_sources(), "missing": cliplib.addons_missing(),
+                            "lengths": [[k, v[2]] for k, v in cliplib.LENGTHS.items()],
+                            "districts": [[k, v["name"]] for k, v in townlib.DISTRICTS.items()]})
+        elif url.path == "/api/clips/source":
+            meta = cliplib.load_source(parse_qs(url.query).get("id", [""])[0])
+            if not meta:
+                return self.send_json({"error": "That video is gone."}, 404)
+            meta.pop("path", None)
+            self.send_json(meta)
         elif url.path == "/api/series":
             self.send_json({"items": storylib.load_series(sm.SETTINGS_DIR)})
         elif url.path == "/api/unfinished":
@@ -880,6 +962,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---- POST
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path == "/api/clips/upload":   # a raw video file, too big to send as JSON
+            return self.post_clip_upload(url)
         body = self.read_json()
         route = url.path
         if route == "/api/generate":
@@ -997,6 +1081,8 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/shop/delete":
             shoplib.delete_product(sm.SETTINGS_DIR, str(body.get("id", "")))
             return self.send_json({"ok": True})
+        if route.startswith("/api/clips/"):
+            return self.post_clips(route, body)
         if route == "/api/shop/generate":
             return self.post_shop_generate(body)
         if route == "/api/reveal":
@@ -1163,6 +1249,56 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "Add your Higgsfield API key in Settings first, or pick the free creator."}, 400)
         self.start("shop", run_shop_batch, product, formats, cta, mode, seconds, image_style, ugc_engine,
                    message=f"Making {len(formats)} video(s)...")
+
+    def post_clip_upload(self, url):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        name = unquote(parse_qs(url.query).get("name", ["video.mp4"])[0])
+        try:
+            meta = cliplib.add_source(self.rfile, length, name)
+        except cliplib.ClipError as err:
+            self.close_connection = True
+            return self.send_json({"error": str(err)}, 400)
+        self.send_json({"source": meta})
+
+    def post_clips(self, route, body):
+        if route == "/api/clips/setup":
+            return self.start("clipsetup", run_clip_setup, message="Getting Clip Studio ready...", pct=2)
+        source_id = str(body.get("id", ""))
+        if route == "/api/clips/delete":
+            cliplib.delete_source(source_id)
+            return self.send_json({"ok": True})
+        meta = cliplib.load_source(source_id)
+        if not meta:
+            return self.send_json({"error": "That video is gone. Add it again."}, 404)
+        if body.get("rights") is not True:
+            return self.send_json({"error": "Tick the box to confirm you own this video or have permission to clip it."}, 400)
+        if route == "/api/clips/find":
+            if "faster-whisper" in cliplib.addons_missing():
+                return self.send_json({"error": "Click \"Set up Clip Studio\" first (one time, free)."}, 400)
+            try:
+                count = max(1, min(12, int(body.get("count", 5))))
+            except (TypeError, ValueError):
+                count = 5
+            length = body.get("length") if body.get("length") in cliplib.LENGTHS else "medium"
+            quality = body.get("quality") if body.get("quality") in cliplib.QUALITIES else "fast"
+            return self.start("clipfind", run_clip_find, source_id, count, length, quality,
+                              message="Getting ready to listen...", pct=2)
+        if route == "/api/clips/make":
+            moments = meta.get("moments") or []
+            picks = sorted({i for i in body.get("picks") or [] if isinstance(i, int) and 0 <= i < len(moments)})
+            if not picks:
+                return self.send_json({"error": "Tick at least one moment to make."}, 400)
+            layout = body.get("layout") if body.get("layout") in cliplib.LAYOUTS else "auto"
+            district = body.get("district") if body.get("district") in townlib.DISTRICTS else ""
+            raw = body.get("titles") if isinstance(body.get("titles"), dict) else {}
+            titles = {str(k): " ".join(str(v).split())[:70] for k, v in raw.items() if str(v).strip()}
+            return self.start("clips", run_clip_make, source_id, picks, layout, body.get("captions") is not False,
+                              body.get("title") is not False, district, titles,
+                              message=f"Making {len(picks)} clip(s)...", pct=2)
+        self.send_error(404)
 
     def post_resume(self, body):
         st = sm.get_unfinished(str(body.get("key", "")))
