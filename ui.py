@@ -503,7 +503,7 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
 <!-- ======================= SONG VISUALIZER ======================= -->
 <section class="panel" id="tab-visualizer" hidden>
   <h1>Song Visualizer</h1>
-  <p class="sub">A daily "wait for 0" video: a glowing ball is trapped inside thousands of neon rings, each with an opening. The ball hits the wall on every beat of the song; when it lands in the opening it smashes through a burst of rings and the number (rings left) drops. No AI or internet needed.</p>
+  <p class="sub">A daily "wait for 0" video: a glowing ball is trapped inside rings that each have a turning opening. It bounces to the beat; when it slips into the opening it rides there while the rings break one after another and the number (rings left) counts down to 0. Loud parts make it break faster. No AI or internet needed.</p>
   <div class="card">
     <div class="field"><label for="vtitle">Song name</label>
       <input id="vtitle" maxlength="80" placeholder="e.g. Payphone"></div>
@@ -514,16 +514,30 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       </div>
       <select id="vsource" hidden><option value="bpm" selected>bpm</option><option value="file">file</option></select>
       <div class="hint">The app can't download songs. The song is only <b>in</b> the video if you upload a song file. With <b>Add the song in TikTok</b> the video is silent: when you post, tap Add sound and pick the song. That's best for famous songs, because TikTok's library is licensed and your video also shows up for people browsing that sound. Search "song name BPM" to find the tempo.</div></div>
-    <div class="field" id="vbpmField"><label for="vbpm">Song BPM</label><input id="vbpm" type="number" min="40" max="220" placeholder="e.g. 110"></div>
+    <div class="field" id="vbpmField"><label for="vbpm">Song BPM</label><input id="vbpm" type="number" min="40" max="220" placeholder="e.g. 110">
+      <span class="lab" style="margin-top:10px">How the song feels</span>
+      <div class="seg" data-for="vfeel">
+        <button type="button" data-v="chill">Chill<small>Slow, smooth moves</small></button>
+        <button type="button" data-v="medium">Medium<small>A steady groove</small></button>
+        <button type="button" data-v="hype">Hype<small>Fast, hard hits</small></button>
+      </div>
+      <select id="vfeel" hidden><option value="chill">chill</option><option value="medium" selected>medium</option><option value="hype">hype</option></select>
+      <div class="hint">With a song file the ball follows that song's own beats and loud parts, so every song moves differently.</div></div>
     <div class="field" id="vfileField" hidden><label for="vfile">Song file</label><input id="vfile" type="file" accept="audio/*,video/mp4">
       <div class="hint">The video uses the loudest part of the song (usually the chorus or the drop).</div></div>
+    <div class="field"><span class="lab">Look</span>
+      <div class="seg" data-for="vstyle">
+        <button type="button" data-v="rainbow">Rainbow<small>~200 colorful rings, steady countdown</small></button>
+        <button type="button" data-v="tunnel">Tunnel<small>Thousands of rings, fast countdown</small></button>
+      </div>
+      <select id="vstyle" hidden><option value="rainbow" selected>rainbow</option><option value="tunnel">tunnel</option></select></div>
     <div class="field"><span class="lab">Bounce sounds</span>
       <div class="seg" data-for="vsounds">
         <button type="button" data-v="off">Off<small>Just the song</small></button>
         <button type="button" data-v="on">On<small>Bloops and tinks on each hit</small></button>
       </div>
       <select id="vsounds" hidden><option value="off" selected>off</option><option value="on">on</option></select></div>
-    <div class="field"><label for="vpalette">Color</label>
+    <div class="field"><label for="vpalette">Color (Tunnel look)</label>
       <select id="vpalette"><option value="auto">Surprise me (changes each day)</option><option>teal</option><option>magenta</option><option>amber</option><option>violet</option><option>ice</option><option>lime</option><option>crimson</option></select></div>
     <div class="field"><label for="vhook">Text at the top (first 3 seconds)</label>
       <input id="vhook" maxlength="60" value="wait for 0..." placeholder="Leave empty for none"></div>
@@ -1398,7 +1412,7 @@ function readFile(file) {
 $('visGo').onclick = async () => {
   setError(''); $('visDone').hidden = true;
   const body = {title: $('vtitle').value.trim(), seconds: +$('vlength').value, palette: $('vpalette').value, hook: $('vhook').value.trim(),
-                sounds: $('vsounds').value === 'on'};
+                sounds: $('vsounds').value === 'on', style: $('vstyle').value, feel: $('vfeel').value};
   if ($('vsource').value === 'file') {
     const f = $('vfile').files[0];
     if (!f) { setError('Pick a song file first.'); return; }
