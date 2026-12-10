@@ -136,13 +136,14 @@ def delete_source(source_id):
                 pass
 
 
-def add_source(stream, length, filename):
-    """Save an uploaded video (read straight from the request, in pieces, so huge files are fine)."""
+def add_source(stream, length, filename, progress=None, link=""):
+    """Save a video (read straight from the request or a download, in pieces, so huge files are fine).
+    length can be None when the size isn't known ahead of time (some download links)."""
     name = os.path.basename(str(filename or "video.mp4"))[:120] or "video.mp4"
     ext = os.path.splitext(name)[1].lower()
     if ext not in VIDEO_EXTS:
         raise ClipError("That doesn't look like a video. Use an MP4, MOV, MKV, WEBM or M4V file.")
-    if length <= 0 or length > MAX_UPLOAD:
+    if length is not None and (length <= 0 or length > MAX_UPLOAD):
         raise ClipError("That file is empty or bigger than 20 GB.")
     os.makedirs(SOURCE_DIR, exist_ok=True)
     olds = list_sources()
@@ -150,15 +151,24 @@ def add_source(stream, length, filename):
         delete_source(old["id"])
     source_id = uuid.uuid4().hex[:10]
     path = os.path.join(SOURCE_DIR, source_id + ext)
-    left = length
+    got, shown = 0, 0.0
     try:
         with open(path, "wb") as f:
-            while left > 0:
-                chunk = stream.read(min(1 << 20, left))
+            while length is None or got < length:
+                chunk = stream.read(1 << 20 if length is None else min(1 << 20, length - got))
                 if not chunk:
-                    raise ClipError("The upload stopped before the whole file arrived. Try again.")
+                    if length is None:
+                        break
+                    raise ClipError("The video stopped before the whole file arrived. Try again.")
                 f.write(chunk)
-                left -= len(chunk)
+                got += len(chunk)
+                if got > MAX_UPLOAD:
+                    raise ClipError("That file is bigger than 20 GB.")
+                if progress and time.time() - shown > 1:
+                    shown = time.time()
+                    progress(got, length)
+        if not got:
+            raise ClipError("That link gave an empty file.")
         info = probe(path)
     except Exception:
         try:
@@ -166,11 +176,97 @@ def add_source(stream, length, filename):
         except OSError:
             pass
         raise
-    meta = {"id": source_id, "file": source_id + ext, "name": name, "size": length, "added": time.time(),
+    meta = {"id": source_id, "file": source_id + ext, "name": name, "size": got, "added": time.time(),
             "duration": info["duration"], "width": info["width"], "height": info["height"], "moments": []}
+    if link:
+        meta["link"] = link
     save_source(meta)
     meta.pop("file")
     return meta
+
+
+# --------------------------------------------------------------------------- videos from a link
+
+APP_HOSTS = re.compile(r"(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|"
+                       r"twitter\.com|x\.com|twitch\.tv|kick\.com|vimeo\.com|snapchat\.com|reddit\.com|redd\.it|"
+                       r"threads\.net|rumble\.com|dailymotion\.com)$", re.I)
+APP_LINK_HELP = ("Links to YouTube, TikTok, Instagram and other apps can't be clipped: saving videos from those apps "
+                 "breaks their rules, and it's how accounts get banned for reposting. If it's your own video, download "
+                 "it from the app (YouTube Studio > Download, or TikTok > Save video) and add the file here, or put it "
+                 "in Google Drive or Dropbox and paste that link.")
+TYPE_EXT = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "video/x-matroska": ".mkv",
+            "video/x-m4v": ".m4v", "video/x-msvideo": ".avi"}
+
+
+def resolve_link(url):
+    """Turn a share link into a direct download link. Returns (download_url, kind)."""
+    from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+    url = str(url or "").strip()
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ClipError("Paste a full link that starts with https://")
+    host = u.hostname.lower()
+    if APP_HOSTS.search(host):
+        raise ClipError(APP_LINK_HELP)
+    if host in ("drive.google.com", "docs.google.com"):
+        m = re.search(r"/d/([\w-]{10,})", u.path)
+        file_id = m.group(1) if m else (parse_qs(u.query).get("id") or [""])[0]
+        if not re.fullmatch(r"[\w-]{10,}", file_id or ""):
+            raise ClipError("That Google Drive link isn't a link to one file. In Drive, right-click the video, "
+                            "choose Share > Copy link, and paste that.")
+        return f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t", "drive"
+    if host.endswith("dropbox.com"):
+        q = parse_qs(u.query)
+        q.pop("dl", None)
+        q["dl"] = ["1"]
+        return urlunparse(u._replace(query=urlencode(q, doseq=True))), "dropbox"
+    return url, "direct"
+
+
+def _name_from(resp, url):
+    from urllib.parse import unquote, urlparse
+    cd = resp.headers.get("Content-Disposition") or ""
+    m = re.search(r"filename\*=UTF-8''([^;]+)", cd, re.I) or re.search(r'filename="?([^";]+)"?', cd, re.I)
+    name = unquote(m.group(1)).strip() if m else os.path.basename(unquote(urlparse(url).path))
+    name = re.sub(r'[\\/:*?"<>|]+', " ", name).strip() or "video"
+    if os.path.splitext(name)[1].lower() not in VIDEO_EXTS:
+        ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        name = os.path.splitext(name)[0] + TYPE_EXT.get(ctype, ".mp4")
+    return name
+
+
+def add_from_link(url, progress=None):
+    """Download a video from a direct link, Google Drive or Dropbox and add it like an upload."""
+    say = progress or (lambda pct, msg: None)
+    direct, kind = resolve_link(url)
+    say(3, "Opening the link...")
+    try:
+        resp = sm._http_get(direct, timeout=60)
+    except Exception as err:
+        code = getattr(err, "code", None)
+        if code in (401, 403, 404):
+            raise ClipError("That link is private or gone. Set sharing to \"Anyone with the link\" and try again.")
+        raise ClipError(f"Couldn't open that link ({err}).")
+    with resp:
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "text/html" in ctype:
+            raise ClipError("That link opens a web page, not a video file. "
+                            + ("Check that sharing is set to \"Anyone with the link\"." if kind != "direct" else
+                               "Use a link that goes straight to the video file (it usually ends in .mp4), "
+                               "or a Google Drive or Dropbox share link."))
+        try:
+            length = int(resp.headers.get("Content-Length") or 0) or None
+        except ValueError:
+            length = None
+        name = _name_from(resp, direct)
+
+        def report(got, total):
+            mb = got / 1e6
+            if total:
+                say(5 + int(90 * got / total), f"Downloading {name}: {mb:,.0f} of {total / 1e6:,.0f} MB")
+            else:
+                say(50, f"Downloading {name}: {mb:,.0f} MB so far")
+        return add_source(resp, length, name, progress=report, link=url.strip())
 
 
 def probe(path):

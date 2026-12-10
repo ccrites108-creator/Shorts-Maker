@@ -318,6 +318,16 @@ def run_clip_setup(job_id):
     guarded(job, work)
 
 
+def run_clip_link(job_id, url):
+    """Download a video from a link (direct file, Google Drive, Dropbox) into Clip Studio."""
+    job = JOBS[job_id]
+
+    def work():
+        meta = cliplib.add_from_link(url, progress=lambda pct, msg: job.update(pct=pct, message=msg))
+        job.update(state="done", pct=100, message="Added.", result={"source": meta})
+    guarded(job, work)
+
+
 def run_clip_find(job_id, source_id, count, length, quality):
     """Transcribe a long video and pick its best moments."""
     job = JOBS[job_id]
@@ -1266,6 +1276,14 @@ class Handler(BaseHTTPRequestHandler):
     def post_clips(self, route, body):
         if route == "/api/clips/setup":
             return self.start("clipsetup", run_clip_setup, message="Getting Clip Studio ready...", pct=2)
+        if route == "/api/clips/link":
+            if body.get("rights") is not True:
+                return self.send_json({"error": "Tick the box to confirm you own this video or have permission to clip it."}, 400)
+            try:
+                cliplib.resolve_link(body.get("url"))
+            except cliplib.ClipError as err:
+                return self.send_json({"error": str(err)}, 400)
+            return self.start("cliplink", run_clip_link, str(body.get("url")).strip(), message="Opening the link...", pct=2)
         source_id = str(body.get("id", ""))
         if route == "/api/clips/delete":
             cliplib.delete_source(source_id)

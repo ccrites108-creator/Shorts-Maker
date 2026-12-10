@@ -544,6 +544,16 @@ class ClipStudioTests(unittest.TestCase):
         self.assertEqual(clipper.choose_layout("face", [None]), "center")
         self.assertEqual(clipper.choose_layout("center", None), "center")
 
+    def test_links_resolve_and_app_links_are_refused(self):
+        self.assertEqual(clipper.resolve_link("https://drive.google.com/file/d/1AbCdEfGhIjKl/view?usp=sharing")[0],
+                         "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKl&export=download&confirm=t")
+        self.assertIn("dl=1", clipper.resolve_link("https://www.dropbox.com/scl/fi/a/ep.mp4?rlkey=z&dl=0")[0])
+        self.assertEqual(clipper.resolve_link(" https://example.com/ep.mp4 "), ("https://example.com/ep.mp4", "direct"))
+        for bad in ("https://www.youtube.com/watch?v=1", "https://youtu.be/1", "https://vm.tiktok.com/x",
+                    "https://www.instagram.com/reel/x", "ftp://example.com/a.mp4", "not a link"):
+            with self.assertRaises(clipper.ClipError):
+                clipper.resolve_link(bad)
+
     def test_source_ids_are_checked(self):
         self.assertFalse(clipper.id_ok("../../etc"))
         self.assertIsNone(clipper.load_source("../x"))
