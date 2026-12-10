@@ -305,6 +305,36 @@ def run_shop_batch(job_id, product, formats, cta, mode, seconds, image_style, ug
     guarded(job, work)
 
 
+def run_visualizer(job_id, song_path, bpm, seconds, palette, hook, title):
+    """Song Visualizer: one countdown video timed to a song (or to a tempo, for a silent video)."""
+    job = JOBS[job_id]
+
+    def work():
+        try:
+            import visualizer as vislib
+        except ImportError:
+            raise sm.PipelineError("The visualizer needs one more add-on. Close Shorts Maker, then run: "
+                                   "python -m pip install numpy")
+
+        def progress(pct, msg):
+            job.update(pct=pct, message=msg)
+        try:
+            out, caption = vislib.render(song_path, None, seconds, None, palette, hook, title, progress=progress, bpm=bpm)
+        except vislib.VisualizerError as err:
+            raise sm.PipelineError(str(err))
+        name = os.path.basename(out)
+        job.update(state="done", pct=100, message="Done!", result={
+            "name": name, "title": f"{title or 'Song'} (wait for 0)", "description": caption, "silent": song_path is None})
+    try:
+        guarded(job, work)
+    finally:
+        if song_path:
+            try:
+                os.remove(song_path)
+            except OSError:
+                pass
+
+
 def save_photos(product, images):
     """Store the photos the page sent (data: URLs) as clean JPEGs. Replaces the product's old photos."""
     from PIL import Image
@@ -592,7 +622,7 @@ def town_loop():
 # --------------------------------------------------------------------------- helpers
 
 SOURCES = {"whatif": "What If agents", "shop": "Shop agents", "series": "Series", "shop_tab": "TikTok Shop tab",
-           "create": "Create tab"}
+           "create": "Create tab", "visualizer": "Song Visualizer"}
 
 
 def list_videos():
@@ -626,6 +656,8 @@ def list_videos():
                     source = made.get("district") if made.get("district") in ("whatif", "shop") else "whatif"
                 elif f in series_parts:
                     source = "series"
+                elif "--- song visualizer ---" in notes:
+                    source = "visualizer"
                 elif "--- product ---" in notes:
                     source = "shop_tab"
                 else:
@@ -951,6 +983,8 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/shop/delete":
             shoplib.delete_product(sm.SETTINGS_DIR, str(body.get("id", "")))
             return self.send_json({"ok": True})
+        if route == "/api/visualizer":
+            return self.post_visualizer(body)
         if route == "/api/shop/generate":
             return self.post_shop_generate(body)
         if route == "/api/reveal":
@@ -1117,6 +1151,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "Add your Higgsfield API key in Settings first, or pick the free creator."}, 400)
         self.start("shop", run_shop_batch, product, formats, cta, mode, seconds, image_style, ugc_engine,
                    message=f"Making {len(formats)} video(s)...")
+
+    def post_visualizer(self, body):
+        title = str(body.get("title") or "").strip()[:80]
+        try:
+            bpm = float(body.get("bpm") or 0) or None
+        except (TypeError, ValueError):
+            bpm = None
+        try:
+            seconds = min(60, max(10, int(body.get("seconds", 30))))
+        except (TypeError, ValueError):
+            seconds = 30
+        palette = str(body.get("palette") or "auto")
+        hook = body.get("hook")
+        hook = "auto" if hook is None else str(hook)[:60]
+        song_path = None
+        raw = body.get("song")
+        if isinstance(raw, str) and "," in raw:
+            os.makedirs(sm.OUTPUT_DIR, exist_ok=True)
+            song_path = os.path.join(sm.OUTPUT_DIR, f"song-upload-{uuid.uuid4().hex[:6]}")
+            try:
+                with open(song_path, "wb") as f:
+                    f.write(base64.b64decode(raw.split(",", 1)[1], validate=False))
+            except (ValueError, OSError):
+                return self.send_json({"error": "Couldn't read that song file."}, 400)
+        elif not bpm or not 40 <= bpm <= 220:
+            return self.send_json({"error": "Pick a song file, or type the song's BPM (40 to 220) for a silent video."}, 400)
+        self.start("visualizer", run_visualizer, song_path, bpm, seconds, palette, hook, title,
+                   message="Listening to the song...")
 
     def post_resume(self, body):
         st = sm.get_unfinished(str(body.get("key", "")))
