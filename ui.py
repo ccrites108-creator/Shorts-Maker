@@ -121,6 +121,23 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .vtag{font-size:11px;font-weight:600;border-radius:980px;padding:2px 8px;border:1px solid var(--line);color:var(--muted);background:var(--card2)}
 .vtag.whatif{color:#c9b8ff;border-color:rgba(139,108,255,.5)}
 .vtag.shop{color:#7ff0d9;border-color:rgba(60,220,190,.5)}
+.vtag.clips{color:#ffd9a0;border-color:rgba(255,190,110,.5)}
+.srcs{display:flex;flex-direction:column;gap:8px}
+.src{display:flex;align-items:center;gap:10px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;cursor:pointer}
+.src.on{border-color:var(--accent2);box-shadow:var(--glow)}
+.src .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.src small{color:var(--muted)}
+.upbar{height:8px;border-radius:8px;background:var(--card2);overflow:hidden;margin-top:10px}.upbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent))}
+.moments{display:flex;flex-direction:column;gap:10px}
+.moment{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:12px}
+.moment.on{border-color:var(--accent)}
+.moment input[type=checkbox]{width:20px;height:20px;margin-top:6px}
+.moment .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.score{font-weight:800;color:#05060d;background:var(--ok);border-radius:980px;padding:1px 9px;font-size:12px}
+.score.mid{background:var(--warn)}.score.low{background:var(--muted)}
+.moment .why{font-size:13px;color:var(--muted);margin-top:4px}
+.moment details{font-size:13px;color:var(--muted);margin-top:4px}
+.rights{border:1px solid rgba(255,210,63,.45);background:rgba(255,210,63,.07);border-radius:14px;padding:12px 14px;font-size:14px}
 .vtag.posted{color:#16060a;background:var(--good,#4ade80);border-color:transparent}
 .vtag.sent{color:#ffd88a;border-color:rgba(255,200,90,.5)}
 .libtop{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:6px}
@@ -300,6 +317,7 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <button class="tab on" data-tab="town" role="tab">Agent Town</button>
     <button class="tab" data-tab="create" role="tab">Create</button>
     <button class="tab" data-tab="shop" role="tab">TikTok Shop</button>
+    <button class="tab" data-tab="clips" role="tab">Clip Studio</button>
     <button class="tab" data-tab="series" role="tab">Series</button>
     <button class="tab" data-tab="library" role="tab">Library</button>
     <button class="tab" data-tab="settings" role="tab">Settings</button>
@@ -495,6 +513,74 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <button class="primary needs-idle" id="shopGo">Make my product videos</button>
     <div id="shopDone" class="notice" hidden style="margin-top:16px"></div>
     <div class="hint" style="margin-top:12px">When you post: turn on TikTok's <b>AI-generated content</b> label, and add the product through TikTok Shop (or turn on the paid partnership label) if you earn from it. Read every script so it matches the listing.</div>
+  </div>
+</section>
+
+<!-- ======================= CLIP STUDIO ======================= -->
+<section class="panel" id="tab-clips" hidden>
+  <h1>Clip Studio</h1>
+  <p class="sub">Drop in a long video (a podcast, a stream, a vlog). The AI listens to it, finds the moments most likely to do well, and cuts each one into a vertical TikTok clip with captions and a hook title. Free, and it all runs on your computer.</p>
+  <div class="card" id="clipSetup" hidden>
+    <h2>One-time setup</h2>
+    <p class="hint" style="margin-top:0">Clip Studio needs two free add-ons: one that writes down what's said, and one that finds faces so the clip follows the speaker. About 200 MB.</p>
+    <button class="ghost needs-idle" id="clipSetupBtn" type="button">Set up Clip Studio</button>
+  </div>
+  <div class="rights">
+    <b>Only clip videos you're allowed to use.</b> Your own videos, footage you paid for, or a creator who said yes (many creators run clipping programs that pay clippers). Reposting someone else's video without permission can get your posts removed and your account banned before it reaches 1K.
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h2>1. Your long video</h2>
+    <div class="field"><input id="clipFile" type="file" accept="video/*,.mkv">
+      <div class="hint">MP4, MOV, MKV or WEBM. Long is fine (it's copied into Shorts Maker, so give big files a minute).</div>
+      <div class="upbar" id="clipUpBar" hidden><i id="clipUpFill"></i></div>
+      <div class="hint" id="clipUpMsg"></div></div>
+    <div class="srcs" id="clipSources"></div>
+  </div>
+  <div class="card" id="clipFindCard" hidden>
+    <h2>2. Find the best moments</h2>
+    <div class="field"><span class="lab">How many clips?</span>
+      <div class="seg" data-for="clipCount">
+        <button type="button" data-v="3">3</button><button type="button" data-v="5">5</button><button type="button" data-v="8">8</button><button type="button" data-v="12">12</button>
+      </div>
+      <select id="clipCount" hidden><option>3</option><option selected>5</option><option>8</option><option>12</option></select></div>
+    <div class="field"><span class="lab">Clip length</span>
+      <div class="seg" data-for="clipLength">
+        <button type="button" data-v="short">Short<small>15-30 seconds</small></button>
+        <button type="button" data-v="medium">Medium<small>25-60 seconds</small></button>
+        <button type="button" data-v="long">Long<small>45-90 seconds</small></button>
+      </div>
+      <select id="clipLength" hidden><option value="short">short</option><option value="medium" selected>medium</option><option value="long">long</option></select></div>
+    <div class="field"><span class="lab">Listening</span>
+      <div class="seg" data-for="clipQuality">
+        <button type="button" data-v="fast">Fast<small>Good for clear talking</small></button>
+        <button type="button" data-v="better">More accurate<small>About 3x slower</small></button>
+      </div>
+      <select id="clipQuality" hidden><option value="fast" selected>fast</option><option value="better">better</option></select>
+      <div class="hint">An hour of video takes roughly 5 to 15 minutes to write down on a normal computer. It's only done once per video.</div></div>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="clipRights"> I made this video, or I have permission to clip it.</label>
+    <button class="primary needs-idle" id="clipFind" type="button">Find the best moments</button>
+  </div>
+  <div class="card" id="clipMomentsCard" hidden>
+    <h2>3. Pick your clips</h2>
+    <p class="hint" style="margin-top:0">Best first. Tick the ones to make; you can change any hook title.</p>
+    <div class="moments" id="clipMoments"></div>
+    <div class="field" style="margin-top:18px"><span class="lab">Framing</span>
+      <div class="seg" data-for="clipLayout">
+        <button type="button" data-v="auto">Auto<small>Follow the face, or fit the picture</small></button>
+        <button type="button" data-v="face">Follow the face<small>Fills the screen</small></button>
+        <button type="button" data-v="center">Center<small>Crops the middle</small></button>
+        <button type="button" data-v="fit">Whole picture<small>Blurred background</small></button>
+      </div>
+      <select id="clipLayout" hidden><option value="auto" selected>auto</option><option value="face">face</option><option value="center">center</option><option value="fit">fit</option></select></div>
+    <div class="row" style="gap:18px;margin-bottom:16px">
+      <label class="check"><input type="checkbox" id="clipCaptions" checked> Word-by-word captions</label>
+      <label class="check"><input type="checkbox" id="clipTitle" checked> Hook title on top (first 4 seconds)</label>
+    </div>
+    <div class="field"><label for="clipSend">Then</label>
+      <select id="clipSend"><option value="">Just save them to my Library</option></select>
+      <div class="hint">Pick a district and its Publisher schedules each clip at the next posting time and sends it to that district's TikTok drafts (if connected), like the agents' own videos.</div></div>
+    <button class="primary needs-idle" id="clipMake" type="button">Make my clips</button>
+    <div id="clipDone" class="notice" hidden style="margin-top:16px"></div>
   </div>
 </section>
 
@@ -732,6 +818,7 @@ function openTab(name) {
   if (name === 'library') { loadVideos(); townTimer = setInterval(() => loadVideos(true), 5000); }
   if (name === 'series') loadSeries();
   if (name === 'shop') loadShop();
+  if (name === 'clips') loadClips();
   try { location.hash = name; } catch (e) {}
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => openTab(t.dataset.tab));
@@ -960,6 +1047,12 @@ async function poll(id) {
       if (project && project.scenes[r.index]) project.scenes[r.index] = Object.assign({}, project.scenes[r.index], r.scene);
       renderEditor(); return;
     }
+    if (s.kind === 'clipsetup') { loadClips(); return; }
+    if (s.kind === 'clipfind') {
+      setError((r.warnings || []).join('\n\n'));
+      clipPicks = new Set(); clipTitles = {};
+      await loadClips(); $('clipMomentsCard').scrollIntoView({behavior: 'smooth'}); return;
+    }
     if (s.kind === 'series') {
       await loadSeries();
       setError(r.note ? 'Heads up: ' + r.note : '');
@@ -967,6 +1060,12 @@ async function poll(id) {
     }
     show(r.name, r.title, r.description);
     setError((r.warnings || []).join('\n\n'));
+    if (s.kind === 'clips') {
+      const n = (r.videos || []).length, d = r.district ? ($('clipSend').selectedOptions[0] || {}).textContent : '';
+      $('clipDone').hidden = false;
+      $('clipDone').textContent = `Made ${n} clip${n > 1 ? 's' : ''}. The last one is playing; all of them are in Library with their captions.`
+        + (d ? ` ${d.replace('Send to ', '').replace("'s Publisher", '')} has them scheduled for its posting times.` : '');
+    }
     if (s.kind === 'shop') {
       const n = (r.videos || []).length;
       $('shopDone').hidden = false;
@@ -1144,12 +1243,12 @@ async function removeVideo(name) {
   loadVideos();
 }
 let libFilter = 'all', libItems = [], libSig = '';
-const LIB_FILTERS = [['all', 'All'], ['whatif', 'What If agents'], ['shop', 'Shop agents'], ['mine', 'Made by you']];
+const LIB_FILTERS = [['all', 'All'], ['whatif', 'What If agents'], ['shop', 'Shop agents'], ['clips', 'Clip Studio'], ['mine', 'Made by you']];
 const STATUS = {ready: 'Waiting to post', sent: 'In TikTok drafts', posted: 'Posted'};
 function renderLibFilter() {
   const box = $('libFilter'); box.innerHTML = '';
   LIB_FILTERS.forEach(([k, label]) => {
-    const n = k === 'all' ? libItems.length : libItems.filter(it => k === 'mine' ? !['whatif', 'shop'].includes(it.source) : it.source === k).length;
+    const n = k === 'all' ? libItems.length : libItems.filter(it => k === 'mine' ? !['whatif', 'shop', 'clips'].includes(it.source) : it.source === k).length;
     const b = el('button', {type: 'button', class: libFilter === k ? 'on' : ''}, `${label} (${n})`);
     b.onclick = () => { libFilter = k; renderLibFilter(); renderVideos(); };
     box.append(b);
@@ -1168,7 +1267,7 @@ async function loadVideos(quiet) {
   }
 }
 function renderVideos() {
-  const items = libItems.filter(it => libFilter === 'all' ? true : libFilter === 'mine' ? !['whatif', 'shop'].includes(it.source) : it.source === libFilter);
+  const items = libItems.filter(it => libFilter === 'all' ? true : libFilter === 'mine' ? !['whatif', 'shop', 'clips'].includes(it.source) : it.source === libFilter);
   const box = $('videos'); box.innerHTML = '';
   if (!items.length) { box.append(el('div', {class: 'hint'}, libItems.length ? 'No videos from here yet.' : 'Nothing yet. Finished videos show up here by themselves.')); return; }
   items.forEach(it => {
@@ -1340,6 +1439,101 @@ $('shopGo').onclick = async () => {
   const n = +$('shopCount').value;
   watch(res.id, `Making ${n} product video${n > 1 ? 's' : ''}...`, [{label: 'Write the script', state: 'active'}]);
   waitingPhone(); loadShop();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+};
+
+// ------------------------------------------------------------ clip studio
+let clipSources = [], clipId = null, clipSource = null, clipPicks = new Set(), clipTitles = {}, clipDistricts = null;
+const fmtLen = s => { s = Math.round(s || 0); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+async function loadClips() {
+  const d = await api('/api/clips');
+  if (d.error) { setError(d.error); return; }
+  $('clipSetup').hidden = !(d.missing || []).length;
+  if (!clipDistricts) {
+    clipDistricts = d.districts || [];
+    clipDistricts.forEach(([k, n]) => $('clipSend').append(el('option', {value: k}, 'Send to ' + n + "'s Publisher")));
+  }
+  clipSources = d.sources || [];
+  if (!clipSources.some(x => x.id === clipId)) clipId = clipSources.length ? clipSources[0].id : null;
+  renderClipSources();
+  clipSource = clipId ? await api('/api/clips/source?id=' + clipId) : null;
+  if (clipSource && clipSource.error) clipSource = null;
+  $('clipFindCard').hidden = !clipSource;
+  renderMoments();
+}
+function renderClipSources() {
+  const box = $('clipSources'); box.innerHTML = '';
+  clipSources.forEach(x => {
+    const del = miniBtn('Remove', async e => { e.stopPropagation(); await api('/api/clips/delete', {id: x.id}); if (clipId === x.id) clipId = null; loadClips(); }, false, 'Remove ' + x.name);
+    const row = el('div', {class: 'src' + (x.id === clipId ? ' on' : ''), role: 'button', tabindex: '0'},
+      el('span', {class: 'n'}, x.name), el('small', {}, fmtLen(x.duration) + ((x.moments || []).length ? ` · ${(x.moments || []).length} moments` : '')), del);
+    row.onclick = () => { if (clipId !== x.id) { clipId = x.id; clipPicks = new Set(); clipTitles = {}; $('clipDone').hidden = true; loadClips(); } };
+    row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.onclick(); } };
+    box.append(row);
+  });
+}
+function renderMoments() {
+  const ms = (clipSource && clipSource.moments) || [];
+  $('clipMomentsCard').hidden = !ms.length;
+  const box = $('clipMoments'); box.innerHTML = '';
+  if (ms.length && !clipPicks.size) ms.slice(0, 3).forEach((_, i) => clipPicks.add(i));
+  ms.forEach((m, i) => {
+    const cb = el('input', {type: 'checkbox', 'aria-label': 'Make this clip'}); cb.checked = clipPicks.has(i);
+    const card = el('div', {class: 'moment' + (cb.checked ? ' on' : '')});
+    cb.onchange = () => { cb.checked ? clipPicks.add(i) : clipPicks.delete(i); card.classList.toggle('on', cb.checked); updateClipBtn(); };
+    const t = el('input', {maxlength: '70', 'aria-label': 'Hook title'}); t.value = clipTitles[i] || m.title;
+    t.oninput = () => { clipTitles[i] = t.value; };
+    const sc = el('span', {class: 'score' + (m.score >= 75 ? '' : m.score >= 50 ? ' mid' : ' low')}, String(m.score));
+    card.append(cb, el('div', {},
+      el('div', {class: 'top'}, sc, `${fmtLen(m.start)} - ${fmtLen(m.end)} · ${Math.round(m.end - m.start)} seconds`),
+      el('div', {style: 'margin-top:6px'}, t),
+      m.why ? el('div', {class: 'why'}, m.why) : '',
+      el('details', {}, el('summary', {}, "What's said"), el('div', {}, m.text || ''))));
+    box.append(card);
+  });
+  updateClipBtn();
+}
+function updateClipBtn() { const n = clipPicks.size; $('clipMake').textContent = n ? `Make ${n} clip${n > 1 ? 's' : ''}` : 'Tick a moment to make'; }
+$('clipSetupBtn').onclick = async () => {
+  const res = await api('/api/clips/setup', {});
+  if (res.error) { setError(res.error); return; }
+  watch(res.id, 'Getting Clip Studio ready...');
+};
+$('clipFile').onchange = () => {
+  const f = $('clipFile').files[0];
+  if (!f) return;
+  const xhr = new XMLHttpRequest();
+  $('clipUpBar').hidden = false; $('clipUpFill').style.width = '0%'; $('clipUpMsg').textContent = 'Adding ' + f.name + '...'; $('clipFile').disabled = true;
+  xhr.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(100 * e.loaded / e.total); $('clipUpFill').style.width = p + '%'; $('clipUpMsg').textContent = `Adding ${f.name}... ${p}%`; } };
+  xhr.onloadend = () => {
+    $('clipFile').disabled = false; $('clipFile').value = ''; $('clipUpBar').hidden = true;
+    let r = {};
+    try { r = JSON.parse(xhr.responseText); } catch (e) { r = {error: "Couldn't add that video. Is Shorts Maker still open?"}; }
+    if (r.error) { $('clipUpMsg').textContent = ''; setError(r.error); return; }
+    setError(''); $('clipUpMsg').textContent = 'Added. Now find the best moments.';
+    clipId = r.source.id; clipPicks = new Set(); clipTitles = {}; loadClips();
+  };
+  xhr.open('POST', '/api/clips/upload?name=' + encodeURIComponent(f.name));
+  xhr.send(f);
+};
+$('clipFind').onclick = async () => {
+  setError('');
+  if (!clipId) { setError('Add a video first.'); return; }
+  if (!$('clipRights').checked) { setError('Tick the box to confirm you made this video or have permission to clip it.'); return; }
+  const res = await api('/api/clips/find', {id: clipId, rights: true, count: +$('clipCount').value, length: $('clipLength').value, quality: $('clipQuality').value});
+  if (res.error) { setError(res.error); return; }
+  clipPicks = new Set();
+  watch(res.id, 'Getting ready to listen...');
+  window.scrollTo({top: 0, behavior: 'smooth'});
+};
+$('clipMake').onclick = async () => {
+  setError(''); $('clipDone').hidden = true;
+  if (!clipPicks.size) { setError('Tick at least one moment.'); return; }
+  if (!$('clipRights').checked) { setError('Tick the box in step 2 to confirm you made this video or have permission to clip it.'); return; }
+  const res = await api('/api/clips/make', {id: clipId, rights: true, picks: [...clipPicks], titles: clipTitles, layout: $('clipLayout').value,
+    captions: $('clipCaptions').checked, title: $('clipTitle').checked, district: $('clipSend').value});
+  if (res.error) { setError(res.error); return; }
+  watch(res.id, 'Making your clips...'); waitingPhone();
   window.scrollTo({top: 0, behavior: 'smooth'});
 };
 
@@ -1650,7 +1844,7 @@ setInterval(ping, 4000); ping();
   await loadSettings();
   loadUnfinished(); loadVideos();
   const h = (location.hash || '').slice(1);
-  openTab(['town', 'create', 'shop', 'series', 'library', 'settings'].includes(h) ? h : 'town');
+  openTab(['town', 'create', 'shop', 'clips', 'series', 'library', 'settings'].includes(h) ? h : 'town');
 })();
 </script>
 </body>

@@ -5,3 +5,7 @@ truststore
 
 # Optional, only for "--engine claude":
 # anthropic
+
+# Optional, for Clip Studio (the app installs these with one click):
+# faster-whisper
+# opencv-python-headless<5
