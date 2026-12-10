@@ -121,7 +121,6 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .vtag{font-size:11px;font-weight:600;border-radius:980px;padding:2px 8px;border:1px solid var(--line);color:var(--muted);background:var(--card2)}
 .vtag.whatif{color:#c9b8ff;border-color:rgba(139,108,255,.5)}
 .vtag.shop{color:#7ff0d9;border-color:rgba(60,220,190,.5)}
-.vtag.visualizer{color:#9fe8ff;border-color:rgba(110,200,255,.5)}
 .vtag.posted{color:#16060a;background:var(--good,#4ade80);border-color:transparent}
 .vtag.sent{color:#ffd88a;border-color:rgba(255,200,90,.5)}
 .libtop{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:6px}
@@ -301,7 +300,6 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <button class="tab on" data-tab="town" role="tab">Agent Town</button>
     <button class="tab" data-tab="create" role="tab">Create</button>
     <button class="tab" data-tab="shop" role="tab">TikTok Shop</button>
-    <button class="tab" data-tab="visualizer" role="tab">Song Visualizer</button>
     <button class="tab" data-tab="series" role="tab">Series</button>
     <button class="tab" data-tab="library" role="tab">Library</button>
     <button class="tab" data-tab="settings" role="tab">Settings</button>
@@ -497,57 +495,6 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <button class="primary needs-idle" id="shopGo">Make my product videos</button>
     <div id="shopDone" class="notice" hidden style="margin-top:16px"></div>
     <div class="hint" style="margin-top:12px">When you post: turn on TikTok's <b>AI-generated content</b> label, and add the product through TikTok Shop (or turn on the paid partnership label) if you earn from it. Read every script so it matches the listing.</div>
-  </div>
-</section>
-
-<!-- ======================= SONG VISUALIZER ======================= -->
-<section class="panel" id="tab-visualizer" hidden>
-  <h1>Song Visualizer</h1>
-  <p class="sub">A daily "wait for 0" video: a glowing ball is trapped inside rings that each have a turning opening. It bounces to the beat; when it slips into the opening it rides there while the rings break one after another and the number (rings left) counts down to 0. Loud parts make it break faster. No AI or internet needed.</p>
-  <div class="card">
-    <div class="field"><label for="vtitle">Song name</label>
-      <input id="vtitle" maxlength="80" placeholder="e.g. Payphone"></div>
-    <div class="field"><span class="lab">Sound</span>
-      <div class="seg" data-for="vsource">
-        <button type="button" data-v="bpm">Add the song in TikTok<small>Video has no sound; timed to the song's BPM</small></button>
-        <button type="button" data-v="file">Use my song file<small>The song plays in the video</small></button>
-      </div>
-      <select id="vsource" hidden><option value="bpm" selected>bpm</option><option value="file">file</option></select>
-      <div class="hint">The app can't download songs. The song is only <b>in</b> the video if you upload a song file. With <b>Add the song in TikTok</b> the video is silent: when you post, tap Add sound and pick the song. That's best for famous songs, because TikTok's library is licensed and your video also shows up for people browsing that sound. Search "song name BPM" to find the tempo.</div></div>
-    <div class="field" id="vbpmField"><label for="vbpm">Song BPM</label><input id="vbpm" type="number" min="40" max="220" placeholder="e.g. 110">
-      <span class="lab" style="margin-top:10px">How the song feels</span>
-      <div class="seg" data-for="vfeel">
-        <button type="button" data-v="chill">Chill<small>Slow, smooth moves</small></button>
-        <button type="button" data-v="medium">Medium<small>A steady groove</small></button>
-        <button type="button" data-v="hype">Hype<small>Fast, hard hits</small></button>
-      </div>
-      <select id="vfeel" hidden><option value="chill">chill</option><option value="medium" selected>medium</option><option value="hype">hype</option></select>
-      <div class="hint">With a song file the ball follows that song's own beats and loud parts, so every song moves differently.</div></div>
-    <div class="field" id="vfileField" hidden><label for="vfile">Song file</label><input id="vfile" type="file" accept="audio/*,video/mp4">
-      <div class="hint">The video uses the loudest part of the song (usually the chorus or the drop).</div></div>
-    <div class="field"><span class="lab">Look</span>
-      <div class="seg" data-for="vstyle">
-        <button type="button" data-v="rainbow">Rainbow<small>~200 colorful rings, steady countdown</small></button>
-        <button type="button" data-v="tunnel">Tunnel<small>Thousands of rings, fast countdown</small></button>
-      </div>
-      <select id="vstyle" hidden><option value="rainbow" selected>rainbow</option><option value="tunnel">tunnel</option></select></div>
-    <div class="field"><span class="lab">Bounce sounds</span>
-      <div class="seg" data-for="vsounds">
-        <button type="button" data-v="off">Off<small>Just the song</small></button>
-        <button type="button" data-v="on">On<small>Bloops and tinks on each hit</small></button>
-      </div>
-      <select id="vsounds" hidden><option value="off" selected>off</option><option value="on">on</option></select></div>
-    <div class="field"><label for="vpalette">Color (Tunnel look)</label>
-      <select id="vpalette"><option value="auto">Surprise me (changes each day)</option><option>teal</option><option>magenta</option><option>amber</option><option>violet</option><option>ice</option><option>lime</option><option>crimson</option></select></div>
-    <div class="field"><label for="vhook">Text at the top (first 3 seconds)</label>
-      <input id="vhook" maxlength="60" value="wait for 0..." placeholder="Leave empty for none"></div>
-    <div class="field">
-      <label for="vlength">Length <span id="vlengthVal" style="font-weight:600">30 seconds</span></label>
-      <input type="range" id="vlength" min="15" max="60" step="5" value="30">
-      <div class="hint">About 30 seconds works best: long enough to count down, short enough that people watch to 0 and it loops.</div>
-    </div>
-    <button class="primary needs-idle" id="visGo">Make my visualizer video</button>
-    <div id="visDone" class="notice" hidden style="margin-top:16px"></div>
   </div>
 </section>
 
@@ -1020,12 +967,6 @@ async function poll(id) {
     }
     show(r.name, r.title, r.description);
     setError((r.warnings || []).join('\n\n'));
-    if (s.kind === 'visualizer') {
-      $('visDone').hidden = false;
-      $('visDone').textContent = r.silent
-        ? 'Ready! There is no song in this video yet. In TikTok: upload it, tap Add sound, search the song, and drag its start so a strong beat lands when the ball first hits the wall. Paste the caption from the description.'
-        : 'Ready! Your song plays in it, and the ball hits on its beats. Paste the caption from the description when you post.';
-    }
     if (s.kind === 'shop') {
       const n = (r.videos || []).length;
       $('shopDone').hidden = false;
@@ -1399,34 +1340,6 @@ $('shopGo').onclick = async () => {
   const n = +$('shopCount').value;
   watch(res.id, `Making ${n} product video${n > 1 ? 's' : ''}...`, [{label: 'Write the script', state: 'active'}]);
   waitingPhone(); loadShop();
-  window.scrollTo({top: 0, behavior: 'smooth'});
-};
-
-// ------------------------------------------------------------ song visualizer
-$('vlength').oninput = () => { $('vlengthVal').textContent = $('vlength').value + ' seconds'; };
-function visSource() { const f = $('vsource').value === 'file'; $('vfileField').hidden = !f; $('vbpmField').hidden = f; }
-$('vsource').onchange = visSource;
-function readFile(file) {
-  return new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(file); });
-}
-$('visGo').onclick = async () => {
-  setError(''); $('visDone').hidden = true;
-  const body = {title: $('vtitle').value.trim(), seconds: +$('vlength').value, palette: $('vpalette').value, hook: $('vhook').value.trim(),
-                sounds: $('vsounds').value === 'on', style: $('vstyle').value, feel: $('vfeel').value};
-  if ($('vsource').value === 'file') {
-    const f = $('vfile').files[0];
-    if (!f) { setError('Pick a song file first.'); return; }
-    if (f.size > 60e6) { setError('That file is too big. Use an MP3 under 60 MB.'); return; }
-    body.song = await readFile(f);
-    if (!body.title) body.title = f.name.replace(/\.[^.]+$/, '');
-  } else {
-    body.bpm = +$('vbpm').value;
-    if (!body.bpm) { setError("Type the song's BPM, or switch to Use my song file."); return; }
-  }
-  const res = await api('/api/visualizer', body);
-  if (res.error) { setError(res.error); return; }
-  watch(res.id, 'Making your visualizer video...');
-  waitingPhone();
   window.scrollTo({top: 0, behavior: 'smooth'});
 };
 
