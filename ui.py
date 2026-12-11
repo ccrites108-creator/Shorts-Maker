@@ -536,6 +536,11 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       <div class="hint">MP4, MOV, MKV or WEBM. Long is fine (it's copied into Shorts Maker, so give big files a minute).</div>
       <div class="upbar" id="clipUpBar" hidden><i id="clipUpFill"></i></div>
       <div class="hint" id="clipUpMsg"></div></div>
+    <div class="field"><label for="clipLink">Or paste a link</label>
+      <div class="row"><div style="flex:1;min-width:220px"><input id="clipLink" maxlength="2000" placeholder="Google Drive, Dropbox, or a link to an .mp4 file"></div>
+        <button class="ghost needs-idle" id="clipLinkGo" type="button">Add from link</button></div>
+      <div class="hint">Works with Google Drive and Dropbox share links (set sharing to "Anyone with the link") and links that go straight to a video file. YouTube, TikTok, Instagram and other app links don't work, because saving videos from those apps breaks their rules. For your own videos there, download them from the app and add the file.</div></div>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="clipRights"> I made this video, or I have permission to clip it.</label>
     <div class="srcs" id="clipSources"></div>
   </div>
   <div class="card" id="clipFindCard" hidden>
@@ -559,7 +564,6 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
       </div>
       <select id="clipQuality" hidden><option value="fast" selected>fast</option><option value="better">better</option></select>
       <div class="hint">An hour of video takes roughly 5 to 15 minutes to write down on a normal computer. It's only done once per video.</div></div>
-    <label class="check" style="margin-bottom:14px"><input type="checkbox" id="clipRights"> I made this video, or I have permission to clip it.</label>
     <button class="primary needs-idle" id="clipFind" type="button">Find the best moments</button>
   </div>
   <div class="card" id="clipMomentsCard" hidden>
@@ -1085,6 +1089,10 @@ async function poll(id) {
     }
     if (s.kind === 'clipsetup') { loadClips(); return; }
     if (s.kind === 'shapesetup') { loadShapes(); return; }
+    if (s.kind === 'cliplink') {
+      $('clipLink').value = ''; $('clipUpMsg').textContent = 'Added ' + r.source.name + '. Now find the best moments.';
+      clipId = r.source.id; clipPicks = new Set(); clipTitles = {}; loadClips(); return;
+    }
     if (s.kind === 'clipfind') {
       setError((r.warnings || []).join('\n\n'));
       clipPicks = new Set(); clipTitles = {};
@@ -1559,6 +1567,16 @@ $('clipFile').onchange = () => {
   xhr.open('POST', '/api/clips/upload?name=' + encodeURIComponent(f.name));
   xhr.send(f);
 };
+$('clipLinkGo').onclick = async () => {
+  setError('');
+  const url = $('clipLink').value.trim();
+  if (!url) { setError('Paste a link first.'); return; }
+  if (!$('clipRights').checked) { setError('Tick the box to confirm you made this video or have permission to clip it.'); return; }
+  const res = await api('/api/clips/link', {url, rights: true});
+  if (res.error) { setError(res.error); return; }
+  watch(res.id, 'Opening the link...');
+  window.scrollTo({top: 0, behavior: 'smooth'});
+};
 $('clipFind').onclick = async () => {
   setError('');
   if (!clipId) { setError('Add a video first.'); return; }
@@ -1572,7 +1590,7 @@ $('clipFind').onclick = async () => {
 $('clipMake').onclick = async () => {
   setError(''); $('clipDone').hidden = true;
   if (!clipPicks.size) { setError('Tick at least one moment.'); return; }
-  if (!$('clipRights').checked) { setError('Tick the box in step 2 to confirm you made this video or have permission to clip it.'); return; }
+  if (!$('clipRights').checked) { setError('Tick the box in step 1 to confirm you made this video or have permission to clip it.'); return; }
   const res = await api('/api/clips/make', {id: clipId, rights: true, picks: [...clipPicks], titles: clipTitles, layout: $('clipLayout').value,
     captions: $('clipCaptions').checked, title: $('clipTitle').checked, district: $('clipSend').value});
   if (res.error) { setError(res.error); return; }
