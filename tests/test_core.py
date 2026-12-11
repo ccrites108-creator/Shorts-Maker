@@ -11,6 +11,7 @@ import ugc  # noqa: E402
 import tiktok  # noqa: E402
 import shorts_maker as sm  # noqa: E402
 import clipper  # noqa: E402
+import shapedrop  # noqa: E402
 
 
 class StoryTests(unittest.TestCase):
@@ -560,3 +561,37 @@ class ClipStudioTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShapeDropTests(unittest.TestCase):
+    def test_batch_has_variety(self):
+        specs = shapedrop.plan_batch(len(shapedrop.SHAPES), seed=7)
+        self.assertEqual(len({s["shape"] for s in specs}), len(shapedrop.SHAPES))   # no repeats in a full deck
+        self.assertGreater(len({s["palette"] for s in specs}), 5)
+        for s in specs:
+            self.assertIn(s["shape"], shapedrop.SHAPES)
+            self.assertIn(s["palette"], shapedrop.PALETTES)
+
+    def test_batch_respects_choices_and_limits(self):
+        specs = shapedrop.plan_batch(99, ["torus", "nope"], ["teal"], seed=1)
+        self.assertEqual(len(specs), 30)
+        self.assertEqual({s["shape"] for s in specs}, {"torus"})
+        self.assertEqual(len(shapedrop.plan_batch(0, seed=1)), 1)
+
+    def test_job_timing_matches_reference(self):
+        spec = shapedrop.plan_batch(1, seed=3)[0]
+        job = shapedrop.job_for(spec, "hd", "/tmp/x", "cycles")
+        self.assertEqual((job["width"], job["height"]), (1080, 1920))
+        self.assertEqual(job["end"], int(shapedrop.LENGTH * sm.FPS))
+        self.assertEqual(len(job["starts"]), len(job["levels"]))
+        self.assertEqual(job["starts"], sorted(job["starts"]))
+        self.assertEqual([c * c for c in job["levels"]], [4, 16, 64, 256, 1024])
+        self.assertNotIn("name", job["palette"])
+
+    def test_caption_and_label(self):
+        title, caption = shapedrop.caption_for({"shape": "heart"})
+        self.assertIn("heart", title)
+        self.assertIn("#", caption)
+        path = os.path.join(tempfile.mkdtemp(), "l.png")
+        shapedrop.render_label("64 Faces", path, 1080)
+        self.assertTrue(os.path.getsize(path) > 0)

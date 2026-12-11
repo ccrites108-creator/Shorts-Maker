@@ -122,6 +122,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .vtag.whatif{color:#c9b8ff;border-color:rgba(139,108,255,.5)}
 .vtag.shop{color:#7ff0d9;border-color:rgba(60,220,190,.5)}
 .vtag.clips{color:#ffd9a0;border-color:rgba(255,190,110,.5)}
+.vtag.shapes{color:#ffe08a;border-color:rgba(240,180,69,.5)}
 .srcs{display:flex;flex-direction:column;gap:8px}
 .src{display:flex;align-items:center;gap:10px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;cursor:pointer}
 .src.on{border-color:var(--accent2);box-shadow:var(--glow)}
@@ -318,6 +319,7 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
     <button class="tab" data-tab="create" role="tab">Create</button>
     <button class="tab" data-tab="shop" role="tab">TikTok Shop</button>
     <button class="tab" data-tab="clips" role="tab">Clip Studio</button>
+    <button class="tab" data-tab="shapes" role="tab">Shape Drops</button>
     <button class="tab" data-tab="series" role="tab">Series</button>
     <button class="tab" data-tab="library" role="tab">Library</button>
     <button class="tab" data-tab="settings" role="tab">Settings</button>
@@ -584,6 +586,39 @@ background:rgba(255,255,255,.95);color:#0a0d1c;padding:6px 9px;border-radius:10p
   </div>
 </section>
 
+<!-- ======================= SHAPE DROPS ======================= -->
+<section class="panel" id="tab-shapes" hidden>
+  <h1>Shape Drops</h1>
+  <p class="sub">Satisfying 3D videos in bulk: gold wire nets with 4, 16, 64, 256 and 1024 faces drop one after another onto a shape, drape over it with real cloth physics and slide off. Every video gets its own shape, colours, camera angle and slide direction. Free, made on your computer with Blender.</p>
+  <div class="card" id="shapeSetup" hidden>
+    <h2>One-time setup</h2>
+    <p class="hint" style="margin-top:0">Shape Drops uses Blender, the free 3D app. If you already have Blender installed, click Check again. Otherwise click Set up and Shorts Maker downloads Blender's 3D engine (about 400 MB). If that doesn't work on your computer, install Blender from <a href="https://www.blender.org/download/" target="_blank" rel="noopener">blender.org</a> and click Check again.</p>
+    <div class="row" style="gap:10px"><button class="ghost needs-idle" id="shapeSetupBtn" type="button">Set up Shape Drops</button>
+      <button class="ghost" id="shapeCheckBtn" type="button">Check again</button></div>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h2>Make a batch</h2>
+    <div class="field"><span class="lab">How many videos?</span>
+      <div class="seg" data-for="shapeCount">
+        <button type="button" data-v="1">1</button><button type="button" data-v="3">3</button><button type="button" data-v="5">5</button><button type="button" data-v="10">10</button>
+      </div>
+      <select id="shapeCount" hidden><option>1</option><option selected>3</option><option>5</option><option>10</option></select></div>
+    <div class="field"><span class="lab">Shapes</span>
+      <div class="hint" style="margin-top:0">Each video in the batch gets a different shape from the ones you tick.</div>
+      <div class="row" id="shapeShapes" style="gap:8px 18px;flex-wrap:wrap;margin-top:8px"></div></div>
+    <div class="field"><span class="lab">Colours</span>
+      <div class="row" id="shapePalettes" style="gap:8px 18px;flex-wrap:wrap;margin-top:8px"></div></div>
+    <div class="field"><label for="shapeQuality">Quality</label><select id="shapeQuality"></select>
+      <div class="hint">With a graphics card a Full HD video takes about 5 to 20 minutes. Without one it can take a few hours, so start a batch before bed. Try one quick draft first.</div></div>
+    <div class="field"><label for="shapeSend">Then</label>
+      <select id="shapeSend"><option value="">Just save them to my Library</option></select>
+      <div class="hint">Pick a district and its Publisher schedules each video at the next posting time and sends it to TikTok drafts (if connected).</div></div>
+    <div class="notice" style="margin-bottom:14px">The videos are silent. Add a trending sound in TikTok when you post. Post 1 to 3 a day, not all at once: lots of near-identical posts in a row can get flagged as unoriginal.</div>
+    <button class="primary needs-idle" id="shapeMake" type="button">Make my videos</button>
+    <div id="shapeDone" class="notice" hidden style="margin-top:16px"></div>
+  </div>
+</section>
+
 <!-- ======================= SERIES ======================= -->
 <section class="panel" id="tab-series" hidden>
   <h1>Multi-part series</h1>
@@ -819,6 +854,7 @@ function openTab(name) {
   if (name === 'series') loadSeries();
   if (name === 'shop') loadShop();
   if (name === 'clips') loadClips();
+  if (name === 'shapes') loadShapes();
   try { location.hash = name; } catch (e) {}
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => openTab(t.dataset.tab));
@@ -1048,6 +1084,7 @@ async function poll(id) {
       renderEditor(); return;
     }
     if (s.kind === 'clipsetup') { loadClips(); return; }
+    if (s.kind === 'shapesetup') { loadShapes(); return; }
     if (s.kind === 'clipfind') {
       setError((r.warnings || []).join('\n\n'));
       clipPicks = new Set(); clipTitles = {};
@@ -1064,6 +1101,12 @@ async function poll(id) {
       const n = (r.videos || []).length, d = r.district ? ($('clipSend').selectedOptions[0] || {}).textContent : '';
       $('clipDone').hidden = false;
       $('clipDone').textContent = `Made ${n} clip${n > 1 ? 's' : ''}. The last one is playing; all of them are in Library with their captions.`
+        + (d ? ` ${d.replace('Send to ', '').replace("'s Publisher", '')} has them scheduled for its posting times.` : '');
+    }
+    if (s.kind === 'shapes') {
+      const n = (r.videos || []).length, d = r.district ? ($('shapeSend').selectedOptions[0] || {}).textContent : '';
+      $('shapeDone').hidden = false;
+      $('shapeDone').textContent = `Made ${n} Shape Drop video${n > 1 ? 's' : ''}. The last one is playing; all of them are in Library with their captions.`
         + (d ? ` ${d.replace('Send to ', '').replace("'s Publisher", '')} has them scheduled for its posting times.` : '');
     }
     if (s.kind === 'shop') {
@@ -1243,12 +1286,12 @@ async function removeVideo(name) {
   loadVideos();
 }
 let libFilter = 'all', libItems = [], libSig = '';
-const LIB_FILTERS = [['all', 'All'], ['whatif', 'What If agents'], ['shop', 'Shop agents'], ['clips', 'Clip Studio'], ['mine', 'Made by you']];
+const LIB_FILTERS = [['all', 'All'], ['whatif', 'What If agents'], ['shop', 'Shop agents'], ['clips', 'Clip Studio'], ['shapes', 'Shape Drops'], ['mine', 'Made by you']];
 const STATUS = {ready: 'Waiting to post', sent: 'In TikTok drafts', posted: 'Posted'};
 function renderLibFilter() {
   const box = $('libFilter'); box.innerHTML = '';
   LIB_FILTERS.forEach(([k, label]) => {
-    const n = k === 'all' ? libItems.length : libItems.filter(it => k === 'mine' ? !['whatif', 'shop', 'clips'].includes(it.source) : it.source === k).length;
+    const n = k === 'all' ? libItems.length : libItems.filter(it => k === 'mine' ? !['whatif', 'shop', 'clips', 'shapes'].includes(it.source) : it.source === k).length;
     const b = el('button', {type: 'button', class: libFilter === k ? 'on' : ''}, `${label} (${n})`);
     b.onclick = () => { libFilter = k; renderLibFilter(); renderVideos(); };
     box.append(b);
@@ -1267,7 +1310,7 @@ async function loadVideos(quiet) {
   }
 }
 function renderVideos() {
-  const items = libItems.filter(it => libFilter === 'all' ? true : libFilter === 'mine' ? !['whatif', 'shop', 'clips'].includes(it.source) : it.source === libFilter);
+  const items = libItems.filter(it => libFilter === 'all' ? true : libFilter === 'mine' ? !['whatif', 'shop', 'clips', 'shapes'].includes(it.source) : it.source === libFilter);
   const box = $('videos'); box.innerHTML = '';
   if (!items.length) { box.append(el('div', {class: 'hint'}, libItems.length ? 'No videos from here yet.' : 'Nothing yet. Finished videos show up here by themselves.')); return; }
   items.forEach(it => {
@@ -1534,6 +1577,42 @@ $('clipMake').onclick = async () => {
     captions: $('clipCaptions').checked, title: $('clipTitle').checked, district: $('clipSend').value});
   if (res.error) { setError(res.error); return; }
   watch(res.id, 'Making your clips...'); waitingPhone();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+};
+
+// ------------------------------------------------------------ shape drops
+let shapeOpts = null;
+async function loadShapes() {
+  const d = await api('/api/shapes');
+  if (d.error) { setError(d.error); return; }
+  $('shapeSetup').hidden = !!(d.status && d.status.ready);
+  if (shapeOpts) return;
+  shapeOpts = d;
+  const tick = (box, key, label, sw) => {
+    const cb = el('input', {type: 'checkbox', value: key}); cb.checked = true;
+    box.append(el('label', {class: 'check'}, cb, sw || '', label));
+  };
+  d.shapes.forEach(([k, n]) => tick($('shapeShapes'), k, n));
+  d.palettes.forEach(([k, n, bg, wire]) => tick($('shapePalettes'), k, n,
+    el('span', {style: `display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:4px;vertical-align:-2px;background:linear-gradient(135deg,${bg} 55%,${wire} 55%)`})));
+  d.qualities.forEach(([k, n]) => $('shapeQuality').append(el('option', {value: k}, n)));
+  $('shapeQuality').value = 'hd';
+  d.districts.forEach(([k, n]) => $('shapeSend').append(el('option', {value: k}, 'Send to ' + n + "'s Publisher")));
+}
+const ticked = id => [...$(id).querySelectorAll('input:checked')].map(x => x.value);
+$('shapeCheckBtn').onclick = () => loadShapes();
+$('shapeSetupBtn').onclick = async () => {
+  const res = await api('/api/shapes/setup', {});
+  if (res.error) { setError(res.error); return; }
+  watch(res.id, 'Getting Shape Drops ready...');
+};
+$('shapeMake').onclick = async () => {
+  setError(''); $('shapeDone').hidden = true;
+  const shapes = ticked('shapeShapes'), palettes = ticked('shapePalettes');
+  if (!shapes.length || !palettes.length) { setError('Tick at least one shape and one colour.'); return; }
+  const res = await api('/api/shapes/make', {count: +$('shapeCount').value, shapes, palettes, quality: $('shapeQuality').value, district: $('shapeSend').value});
+  if (res.error) { setError(res.error); return; }
+  watch(res.id, 'Making your Shape Drops...'); waitingPhone();
   window.scrollTo({top: 0, behavior: 'smooth'});
 };
 
@@ -1844,7 +1923,7 @@ setInterval(ping, 4000); ping();
   await loadSettings();
   loadUnfinished(); loadVideos();
   const h = (location.hash || '').slice(1);
-  openTab(['town', 'create', 'shop', 'clips', 'series', 'library', 'settings'].includes(h) ? h : 'town');
+  openTab(['town', 'create', 'shop', 'clips', 'shapes', 'series', 'library', 'settings'].includes(h) ? h : 'town');
 })();
 </script>
 </body>

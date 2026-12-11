@@ -16,6 +16,7 @@ Free, open source (MIT) and everything runs on your own computer.
 - **Send to TikTok drafts**: connect each district to its own TikTok account (official TikTok API, free; set up your TikTok app once in Settings). At each video's posting time the Publisher agent sends it to your TikTok drafts; you get a notification, paste the caption and tap Post.
 - **AI creator (UGC) hooks**: the first scene shows a creator talking to the camera. *Free creator* makes your creator photo talk along with the voice, on your own computer. *Higgsfield creator* (optional, paid) turns the photo into a real AI video of the person holding the product and saying the hook, with lip-sync (Kling 2.6 through the Higgsfield API, key in Settings). Switch it per Agent Town district or on the TikTok Shop tab.
 - **Clip Studio** (AI clipping): add a long video you own (a podcast, stream or vlog). It writes down every word (faster-whisper), the local AI picks the moments most likely to do well and gives each a score and a hook title, then each one is cut into a 9:16 clip that follows the speaker's face (or fits the whole picture on a blurred background), with word-by-word captions and the hook title on top. Send the clips to a district's Publisher to schedule them for TikTok drafts. Free and local; the add-ons install with one click. Only clip videos you made or have permission to use.
+- **Shape Drops** (bulk 3D videos): gold wire nets with 4, 16, 64, 256 and 1024 faces drop onto a shape one after another, drape over it with real cloth physics and slide off. Each video in a batch gets a different shape, colours, camera angle and slide direction. Made with Blender (free): the app can install Blender's engine with one click, or use the Blender app if it's installed. Silent on purpose; add a trending sound in TikTok. Send a batch to a district's Publisher to schedule it for TikTok drafts.
 - **TikTok Shop mode**: add a product (name, features, price, photos) and get 1, 3 or 6 sales videos in one click, each in a different style (3 reasons, problem then fix, viral find, old vs new, demo, gift idea). The script only uses the features you enter, product photos appear in the hook and ending, and each video comes with a caption and hashtags ready to paste.
 - 30-90 second videos, subscribe / follow / both intro buttons, resume after a failure, auto-update, dark theme.
 
@@ -41,6 +42,8 @@ It keeps itself up to date **while it's open**: every 2 minutes it checks GitHub
 | `town.py` | Agent Town: districts, crews, orders, autopilot and daily limits |
 | `tiktok.py` | TikTok sign-in (Login Kit for Desktop, PKCE) and uploading to drafts |
 | `clipper.py` | Clip Studio: transcript, picking the best moments, face-following 9:16 crop, captions |
+| `shapedrop.py` | Shape Drops: plans a varied batch, runs Blender, adds the "N Faces" labels |
+| `shapedrop_scene.py` | Shape Drops: the 3D scene and cloth physics (runs inside Blender) |
 | `ugc.py` | AI creator hooks: free talking photo and the Higgsfield client |
 | `shop.py` | TikTok Shop product formats, prompt, captions, saved products |
 | `shorts_maker.py` | Script writing, voice, visuals, video building |
