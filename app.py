@@ -27,6 +27,7 @@ import io
 
 import ai_images as ai
 import clipper as cliplib
+import shapedrop as shapelib
 import windsor as windsorlib
 import shop as shoplib
 import shorts_maker as sm
@@ -161,7 +162,7 @@ def guarded(job, work):
     """Run work(); turn problems into a message the page can show."""
     try:
         work()
-    except (sm.PipelineError, ai.AIError, cliplib.ClipError) as err:
+    except (sm.PipelineError, ai.AIError, cliplib.ClipError, shapelib.ShapeError) as err:
         job.update(state="error", message=str(err) + (saved_note() if job.get("kind") == "video" else ""))
     except Exception as err:  # something unexpected: show it, and print details in the console
         traceback.print_exc()
@@ -383,6 +384,56 @@ def run_clip_make(job_id, source_id, picks, layout, captions, title, district, t
         job.update(state="done", pct=100, message=f"Made {len(made)} clip(s).", result={
             "name": last["name"], "title": last["title"], "description": last["description"], "videos": made,
             "warnings": problems, "district": district})
+    guarded(job, work)
+
+
+def run_shape_setup(job_id):
+    job = JOBS[job_id]
+
+    def work():
+        shapelib.install_bpy(lambda pct, msg: job.update(pct=pct, message=msg))
+        job.update(state="done", pct=100, message="Shape Drops is ready.")
+    guarded(job, work)
+
+
+def run_shapes(job_id, count, shapes, palettes, quality, district):
+    """Render a batch of Shape Drop videos, each different; optionally hand each to a district's Publisher."""
+    job = JOBS[job_id]
+
+    def work():
+        specs = shapelib.plan_batch(count, shapes, palettes)
+        job.update(pct=1, message="Checking your graphics card...")
+        cmd = shapelib.find_blender()
+        if not cmd:
+            raise shapelib.ShapeError("Shape Drops needs Blender (free). Click 'Set up Shape Drops' first.")
+        import tempfile
+        engine = shapelib.pick_engine(cmd, tempfile.mkdtemp(prefix="shapeprobe-"))
+        made, problems = [], []
+        for n, spec in enumerate(specs):
+            prefix = f"Video {n + 1} of {len(specs)} ({shapelib.SHAPES[spec['shape']]}): "
+
+            def progress(pct, msg, n=n, prefix=prefix):
+                job.update(pct=int(2 + 96 * (n + (pct or 0) / 100) / len(specs)), message=prefix + msg)
+            try:
+                result = shapelib.make_video(spec, quality, progress, engine=engine)
+            except shapelib.ShapeError as err:
+                problems.append(f"{shapelib.SHAPES[spec['shape']]}: {err}")
+                continue
+            if district in townlib.DISTRICTS:
+                post_at = TOWN.next_post_slot(district)
+                TOWN.record_video(district, result, "Shape drop: " + result["title"], post_at=post_at,
+                                  pinned="Which shape should the nets fall on next? 👇")
+                when = time.strftime("%a %I:%M %p", time.localtime(post_at)).replace(" 0", " ")
+                TOWN.log(district, "publisher", f"Got a Shape Drop: \"{result['title']}\". Posting it {when}.",
+                         video=result["name"])
+                result["post_at"] = post_at
+            made.append(result)
+        if not made:
+            raise shapelib.ShapeError("None of the videos could be made.\n\n" + "\n".join(problems))
+        last = made[-1]
+        job.update(state="done", pct=100, message=f"Made {len(made)} Shape Drop video(s).", result={
+            "name": last["name"], "title": last["title"], "description": last["description"], "videos": made,
+            "warnings": problems, "district": district, "engine": engine})
     guarded(job, work)
 
 
@@ -711,7 +762,7 @@ def town_loop():
 # --------------------------------------------------------------------------- helpers
 
 SOURCES = {"whatif": "What If agents", "shop": "Shop agents", "series": "Series", "shop_tab": "TikTok Shop tab",
-           "create": "Create tab", "clips": "Clip Studio"}
+           "create": "Create tab", "clips": "Clip Studio", "shapes": "Shape Drops"}
 
 
 def list_videos():
@@ -743,6 +794,8 @@ def list_videos():
                 made = town_made.get(f)
                 if "--- clip ---" in notes:
                     source = "clips"
+                elif "--- shape drop ---" in notes:
+                    source = "shapes"
                 elif made:
                     source = made.get("district") if made.get("district") in ("whatif", "shop") else "whatif"
                 elif f in series_parts:
@@ -927,6 +980,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"sources": cliplib.list_sources(), "missing": cliplib.addons_missing(),
                             "lengths": [[k, v[2]] for k, v in cliplib.LENGTHS.items()],
                             "districts": [[k, v["name"]] for k, v in townlib.DISTRICTS.items()]})
+        elif url.path == "/api/shapes":
+            self.send_json({"status": shapelib.status(),
+                            "shapes": [[k, v] for k, v in shapelib.SHAPES.items()],
+                            "palettes": [[k, v["name"], v["backdrop"], v["wire"]] for k, v in shapelib.PALETTES.items()],
+                            "qualities": [[k, v[3]] for k, v in shapelib.QUALITY.items()],
+                            "districts": [[k, v["name"]] for k, v in townlib.DISTRICTS.items()]})
         elif url.path == "/api/clips/source":
             meta = cliplib.load_source(parse_qs(url.query).get("id", [""])[0])
             if not meta:
@@ -1093,6 +1152,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if route.startswith("/api/clips/"):
             return self.post_clips(route, body)
+        if route == "/api/shapes/setup":
+            return self.start("shapesetup", run_shape_setup, message="Getting Shape Drops ready...", pct=2)
+        if route == "/api/shapes/make":
+            return self.post_shapes(body)
         if route == "/api/shop/generate":
             return self.post_shop_generate(body)
         if route == "/api/reveal":
@@ -1272,6 +1335,20 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.send_json({"error": str(err)}, 400)
         self.send_json({"source": meta})
+
+    def post_shapes(self, body):
+        if not shapelib.status()["ready"]:
+            return self.send_json({"error": "Shape Drops needs Blender (free). Click 'Set up Shape Drops' first."}, 400)
+        try:
+            count = max(1, min(30, int(body.get("count") or 5)))
+        except (TypeError, ValueError):
+            count = 5
+        shapes = [x for x in body.get("shapes") or [] if x in shapelib.SHAPES]
+        palettes = [x for x in body.get("palettes") or [] if x in shapelib.PALETTES]
+        quality = body.get("quality") if body.get("quality") in shapelib.QUALITY else "hd"
+        district = body.get("district") if body.get("district") in townlib.DISTRICTS else ""
+        return self.start("shapes", run_shapes, count, shapes, palettes, quality, district,
+                          message=f"Making {count} Shape Drop video{'s' if count > 1 else ''}...", pct=1)
 
     def post_clips(self, route, body):
         if route == "/api/clips/setup":
